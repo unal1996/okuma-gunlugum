@@ -34,6 +34,7 @@ class MainActivity : ComponentActivity() {
     private var pendingBackup: String? = null
     private val pool = Executors.newFixedThreadPool(6)
     private var pendingOpen: String? = null
+    private var pendingProfile: String? = null
 
     // Bildirim izni (Android 13 ve üstü)
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -86,11 +87,12 @@ class MainActivity : ComponentActivity() {
 
         // Bildirime dokunarak açıldıysa ilgili sayfaya git
         pendingOpen = intent?.getStringExtra("open")
+        pendingProfile = intent?.getStringExtra("profile")
 
         // Uygulama dışı linkler tarayıcıda açılsın
         web.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String?) {
-                pendingOpen?.let { openPage(it) }
+                pendingOpen?.let { openPage(it, pendingProfile) }
                 pendingOpen = null
             }
 
@@ -137,11 +139,11 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.getStringExtra("open")?.let { openPage(it) }
+        intent.getStringExtra("open")?.let { openPage(it, intent.getStringExtra("profile")) }
     }
 
-    private fun openPage(target: String) {
-        web.evaluateJavascript("window.onAndroidOpen && window.onAndroidOpen(${JSONObject.quote(target)})", null)
+    private fun openPage(target: String, profile: String?) {
+        web.evaluateJavascript("window.onAndroidOpen && window.onAndroidOpen(${JSONObject.quote(target)}, ${JSONObject.quote(profile ?: "")})", null)
     }
 
     private fun notifAllowedNow(): Boolean =
@@ -185,6 +187,9 @@ class MainActivity : ComponentActivity() {
 
         @JavascriptInterface
         fun postNotif(title: String, text: String) { Reminders.show(applicationContext, 5, title, text, "home") }
+
+        @JavascriptInterface
+        fun removeReminder(id: String) { Reminders.remove(applicationContext, id) }
 
         @JavascriptInterface
         fun testNotify() {

@@ -319,3 +319,21 @@ input.sw::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:
 input.sw:checked{background:var(--accent)}
 input.sw:checked::after{transform:translateX(22px)}
 .set-row input[type=time].input{width:120px}
+
+/* Profiller */
+.avatar{width:52px;height:52px;border-radius:50%;background:var(--c,#4a6fc9);color:#fff;display:inline-grid;place-items:center;font-weight:700;font-size:20px;flex:none;border:0;cursor:pointer;padding:0}
+.avatar.sm{width:30px;height:30px;font-size:13px}
+.btn .avatar.sm{width:24px;height:24px;font-size:12px}
+.avatar.lg{width:64px;height:64px;font-size:26px;display:grid}
+.avatar.xl{width:110px;height:110px;font-size:44px}
+.avatar.add{background:var(--card);color:var(--mute);border:2px dashed var(--line)}
+.ptiles{display:flex;flex-wrap:wrap;gap:22px;justify-content:center;padding:10px 0 6px}
+.ptile{display:flex;flex-direction:column;align-items:center;gap:10px;width:130px}
+.ptile .pn{font-weight:600;font-size:17px;text-align:center}
+.ptile.on .avatar{box-shadow:0 0 0 4px var(--bg),0 0 0 7px var(--c)}
+.trow{display:flex;gap:14px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line)}
+.trow:first-of-type{border-top:0}
+.trow .tb{flex:1;min-width:0}
+.trow .tn{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;margin-bottom:6px}
+.tcov{display:flex;gap:6px;margin-top:8px}
+.tcov .cover{width:34px;height:51px}

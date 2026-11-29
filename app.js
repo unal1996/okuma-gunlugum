@@ -1,8 +1,33 @@
 'use strict';
 (() => {
 /* ============ Yardımcılar ============ */
-const LS = 'okuma-gunlugum:v1';
-const LS_TIMER = 'okuma-gunlugum:timer';
+const LS_OLD = 'okuma-gunlugum:v1';
+const LS_PROFILES = 'okuma-gunlugum:profiles';
+const PCOLORS = ['#4a6fc9', '#d0607a', '#3f9b6b', '#c9862f', '#8a5cc7', '#2f9bb3'];
+// Profiller: her kişinin verisi ayrı anahtarda
+let PR = (() => {
+  try { const x = JSON.parse(localStorage.getItem(LS_PROFILES)); if (x && Array.isArray(x.list) && x.list.length) return x; } catch (e) {}
+  const first = { id: 'p' + Date.now().toString(36), name: '', color: PCOLORS[0], pin: '' };
+  try {
+    const old = localStorage.getItem(LS_OLD);
+    if (old) {
+      localStorage.setItem('okuma-gunlugum:p:' + first.id, old);
+      try { first.name = (JSON.parse(old).profile || {}).name || ''; } catch (e) {}
+      const t = localStorage.getItem('okuma-gunlugum:timer');
+      if (t) localStorage.setItem('okuma-gunlugum:timer:' + first.id, t);
+    }
+  } catch (e) {}
+  const x = { list: [first], active: first.id };
+  try { localStorage.setItem(LS_PROFILES, JSON.stringify(x)); localStorage.removeItem(LS_OLD); localStorage.removeItem('okuma-gunlugum:timer'); } catch (e) {}
+  return x;
+})();
+if (!PR.list.some(p => p.id === PR.active)) PR.active = PR.list[0].id;
+const saveProfiles = () => { try { localStorage.setItem(LS_PROFILES, JSON.stringify(PR)); } catch (e) {} };
+const dataKey = id => 'okuma-gunlugum:p:' + id;
+let LS = dataKey(PR.active);
+let LS_TIMER = 'okuma-gunlugum:timer:' + PR.active;
+const activeProfile = () => PR.list.find(p => p.id === PR.active) || PR.list[0];
+const multi = () => PR.list.length > 1;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -307,6 +332,7 @@ function viewHome() {
   <header class="top">
     <div><div class="hello">${greet}</div><h1>${esc(p.name || 'Okur')}</h1></div>
     <div class="top-actions">${timerChip()}
+      <button class="avatar" data-act="pickProfile" style="--c:${activeProfile().color}" aria-label="Profil değiştir">${esc((S.profile.name || activeProfile().name || '?').charAt(0).toLocaleUpperCase('tr'))}</button>
       <button class="btn" data-act="addBook">${icon('plus', 20)}Kitap ekle</button>
       <button class="round" data-act="nav" data-view="calendar" aria-label="Takvim">${icon('calendar')}</button>
       <button class="round" data-act="nav" data-view="settings" aria-label="Ayarlar">${icon('gear')}</button>
@@ -510,9 +536,11 @@ function viewSettings() {
       <div class="set-row"><span>${new Date().getFullYear()} kitap hedefi</span><input class="input" type="number" inputmode="numeric" min="1" data-pref="yearGoal" value="${p.yearGoal}"></div>
       <div class="set-row"><span>Tema</span>${seg('theme', p.theme, [['system', 'Otomatik'], ['light', 'Açık'], ['dark', 'Koyu']])}</div>
     </div>
+    ${profilesCard()}
     ${AB && AB.setReminderData ? notifSettings() : ''}
     <div class="card">
-      <div class="set-row"><div><b>Yedek al</b><div class="mute small">Tüm kitaplar, kayıtlar ve notlar tek dosyada.${p.lastBackup ? ` Son yedek: ${fmtDate(p.lastBackup, true)}.` : ''}</div></div><button class="btn sm" data-act="exportData">${icon('download', 18)}İndir</button></div>
+      ${multi() ? `<div class="set-row"><div><b>Tüm profilleri yedekle</b><div class="mute small">${PR.list.length} profilin hepsi tek dosyada.</div></div><button class="btn sm" data-act="exportAll">${icon('download', 18)}İndir</button></div>` : ''}
+      <div class="set-row"><div><b>${multi() ? 'Bu profili yedekle' : 'Yedek al'}</b><div class="mute small">Tüm kitaplar, kayıtlar ve notlar tek dosyada.${p.lastBackup ? ` Son yedek: ${fmtDate(p.lastBackup, true)}.` : ''}</div></div><button class="btn sm" data-act="exportData">${icon('download', 18)}İndir</button></div>
       <div class="set-row"><div><b>Yedekten geri yükle</b><div class="mute small">Mevcut verilerin yerine yedekteki gelir.</div></div><label class="btn sm ghost filebtn">${icon('upload', 18)}Dosya seç<input type="file" accept="application/json,.json" data-act-change="importData"></label></div>
       <div class="set-row"><div><b>Tüm verileri sil</b><div class="mute small">${booksArr().length} kitap, ${total} kayıt.</div></div><button class="btn sm danger" data-act="wipe">Sil</button></div>
     </div>
@@ -730,6 +758,7 @@ function celebrate(b) {
 }
 function notifyGoal(title, text) {
   if (!AB || !AB.postNotif || !S.profile.notif.goal) return;
+  if (multi() && S.profile.name) title = `${S.profile.name}, ${title.charAt(0).toLocaleLowerCase('tr')}${title.slice(1)}`;
   try { AB.postNotif(title, text); } catch (e) {}
 }
 
@@ -1237,6 +1266,7 @@ function openBook(id) {
       ${b.status === 'reading' ? `<button class="btn soft" data-act="finishBook" data-id="${b.id}">${icon('check', 20)}Bitirdim</button>` : ''}
       ${b.status === 'want' ? `<button class="btn soft" data-act="startBook" data-id="${b.id}">${icon('bookOpen', 20)}Okumaya başla</button>` : ''}
       <button class="btn ghost" data-act="editBook" data-id="${b.id}">${icon('pencil', 18)}Düzenle</button>
+      ${PR.list.filter(x => x.id !== PR.active).map(x => `<button class="btn ghost" data-act="copyBook" data-id="${b.id}" data-pid="${x.id}"><span class="avatar sm" style="--c:${x.color}">${esc((x.name || '?').charAt(0).toLocaleUpperCase('tr'))}</span>${esc(x.name || 'Diğer profil')}’e de ekle</button>`).join('')}
       <button class="btn danger" data-act="deleteBook" data-id="${b.id}" aria-label="Kitabı sil">${icon('trash', 18)}Sil</button>
     </div>
     ${es.length ? `<div class="section-label"><span>Kayıtlar</span><span>${s.pagesRead} sf${s.minutes ? ' · ' + fmtMin(s.minutes) : ''}</span></div>
@@ -1299,9 +1329,17 @@ function openTimer() {
 }
 
 /* ---------- Yedek ---------- */
-async function exportData() {
-  const data = JSON.stringify({ app: 'okuma-gunlugum', exportedAt: new Date().toISOString(), ...S }, null, 1);
-  const name = `okuma-gunlugum-yedek-${todayKey()}.json`;
+async function exportData(all) {
+  let data, name;
+  if (all) {
+    save();
+    const profiles = PR.list.map(x => ({ meta: x, data: x.id === PR.active ? S : (() => { try { return JSON.parse(localStorage.getItem(dataKey(x.id))); } catch (e) { return null; } })() })).filter(x => x.data);
+    data = JSON.stringify({ app: 'okuma-gunlugum', kind: 'all-profiles', exportedAt: new Date().toISOString(), profiles }, null, 1);
+    name = `okuma-gunlugum-tum-profiller-${todayKey()}.json`;
+  } else {
+    data = JSON.stringify({ app: 'okuma-gunlugum', exportedAt: new Date().toISOString(), ...S }, null, 1);
+    name = `okuma-gunlugum-${norm(S.profile.name || 'yedek').replace(/ /g, '-')}-${todayKey()}.json`;
+  }
   if (AB) {
     try { AB.saveBackup(name, data); } catch (e) { toast('Yedek oluşturulamadı'); }
     return; // sonuç window.onAndroidBackupSaved ile gelir
@@ -1334,6 +1372,21 @@ async function exportData() {
 async function importData(file) {
   try {
     const d = JSON.parse(await file.text());
+    if (d && d.kind === 'all-profiles' && Array.isArray(d.profiles)) {
+      if (!await confirmBox(`Yedekte ${d.profiles.length} profil var (${d.profiles.map(x => esc(x.meta && x.meta.name || '?')).join(', ')}). Tablettteki tüm profillerin yerine yüklensin mi?`.replace('Tablettteki', 'Tabletteki'), 'Yükle')) return;
+      for (const x of PR.list) { try { localStorage.removeItem(dataKey(x.id)); } catch (e) {} }
+      PR = { list: [], active: '' };
+      for (const x of d.profiles) {
+        const meta = { id: x.meta && x.meta.id || 'p' + uid(), name: (x.meta && x.meta.name) || '', color: (x.meta && x.meta.color) || PCOLORS[PR.list.length % PCOLORS.length], pin: (x.meta && x.meta.pin) || '' };
+        const nd = normalize(x.data); nd.profile.onboarded = true;
+        localStorage.setItem(dataKey(meta.id), JSON.stringify(nd));
+        PR.list.push(meta);
+      }
+      PR.active = PR.list[0].id; saveProfiles();
+      LS = dataKey(PR.active); LS_TIMER = 'okuma-gunlugum:timer:' + PR.active;
+      S = load(); render(); toast('Tüm profiller yüklendi');
+      return;
+    }
     if (!d || typeof d !== 'object' || !d.books || !Array.isArray(d.entries)) throw new Error('format');
     const nb = Object.keys(d.books).length;
     if (!await confirmBox(`Yedekte ${nb} kitap ve ${d.entries.length} kayıt var. Mevcut verilerin yerine yüklensin mi?`, 'Yükle')) return;
@@ -1367,12 +1420,164 @@ function onboarding() {
     const er = $('.err', panel);
     if (yg < 1) { er.textContent = 'Yıllık kitap hedefini yaz (sonra Ayarlar’dan değiştirebilirsin).'; er.classList.remove('hidden'); return; }
     S.profile.name = $('[name=name]', panel).value.trim();
+    activeProfile().name = S.profile.name; saveProfiles();
     S.profile.yearGoal = yg;
     S.profile.dailyGoal = dg > 0 ? dg : 40;
     S.profile.onboarded = true;
     save(); closeSheet(); render();
     if (!booksArr().length) setTimeout(openAddBook, 250);
   });
+}
+
+/* ============ Profiller ============ */
+const pinHash = (pin, id) => { let h = 5381; for (const ch of 'og:' + id + ':' + pin) h = ((h * 33) ^ ch.charCodeAt(0)) >>> 0; return h.toString(36); };
+const initial = x => esc(((x && x.name) || '?').charAt(0).toLocaleUpperCase('tr'));
+function loadOther(id) {
+  if (id === PR.active) return S;
+  try { const raw = localStorage.getItem(dataKey(id)); return raw ? normalize(JSON.parse(raw)) : null; } catch (e) { return null; }
+}
+function switchProfile(id, after) {
+  if (!PR.list.some(p => p.id === id)) return;
+  if (id !== PR.active) {
+    save();
+    PR.active = id; saveProfiles();
+    LS = dataKey(id); LS_TIMER = 'okuma-gunlugum:timer:' + id;
+    S = load();
+    if (!S.profile.name) S.profile.name = activeProfile().name;
+    timer = (() => { try { return JSON.parse(localStorage.getItem(LS_TIMER)) || null; } catch (e) { return null; } })();
+    Object.assign(ui, { view: 'home', booksTab: 'reading', notesBook: 'all' });
+    searchCache.clear(); storeCache.clear();
+  }
+  closeSheet();
+  render(); window.scrollTo(0, 0);
+  if (!S.profile.onboarded) onboarding();
+  else toast(`Merhaba ${S.profile.name || activeProfile().name || ''} 👋`);
+  setTimeout(pushReminders, 300);
+  if (after) setTimeout(after, 50);
+}
+function askPin(x, ok) {
+  if (!x.pin) return ok();
+  const root = $('#confirm');
+  root.innerHTML = `<div class="backdrop"></div><div class="panel" style="text-align:center">
+    <span class="avatar lg" style="--c:${x.color};margin:0 auto 10px">${initial(x)}</span>
+    <div style="font-size:18px;font-weight:600;margin-bottom:14px">${esc(x.name)} · PIN</div>
+    <input class="input big" type="password" inputmode="numeric" maxlength="8" autocomplete="off" data-pin style="letter-spacing:.4em">
+    <div class="err" data-pinerr style="margin-top:8px"></div>
+    <div class="panel-foot"><button class="btn ghost grow" data-c="0">Vazgeç</button><button class="btn grow" data-c="1">Aç</button></div></div>`;
+  root.classList.add('open');
+  const inp = $('[data-pin]', root); setTimeout(() => inp.focus(), 50);
+  const close = () => { root.classList.remove('open'); root.innerHTML = ''; root.onclick = null; };
+  const tryIt = () => { if (pinHash(inp.value, x.id) === x.pin) { close(); ok(); } else { $('[data-pinerr]', root).textContent = 'PIN yanlış'; inp.value = ''; inp.focus(); } };
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') tryIt(); });
+  root.onclick = e => { const b = e.target.closest('[data-c]'); if (!b) return; if (b.dataset.c === '1') tryIt(); else close(); };
+}
+function openProfilePicker(closable) {
+  const panel = openSheet(`<div class="panel-head"><h2>Kim okuyor?</h2>${closable ? `<button class="xbtn" data-act="closeSheet" aria-label="Kapat">${icon('x', 20)}</button>` : ''}</div>
+    <div class="ptiles">${PR.list.map(x => `<button class="ptile ${x.id === PR.active ? 'on' : ''}" data-act="switchTo" data-pid="${x.id}">
+      <span class="avatar xl" style="--c:${x.color}">${initial(x)}</span><span class="pn">${esc(x.name || 'İsimsiz')}${x.pin ? ' 🔒' : ''}</span></button>`).join('')}
+      <button class="ptile" data-act="addProfile"><span class="avatar xl add">${icon('plus', 34)}</span><span class="pn mute">Profil ekle</span></button></div>`);
+  if (!closable) $('#sheet .backdrop').removeAttribute('data-act');
+  return panel;
+}
+function openNewProfile() {
+  let color = PCOLORS.find(c => !PR.list.some(x => x.color === c)) || PCOLORS[PR.list.length % PCOLORS.length];
+  const panel = openSheet('');
+  const draw = () => {
+    panel.innerHTML = `${head('Yeni profil')}
+      <div class="field"><label>Adı</label><input class="input" name="pname" placeholder="Örn. Ayşe" autocomplete="off"></div>
+      <span class="flabel">Rengi</span>
+      <div class="chips" style="margin:8px 0 18px">${PCOLORS.map(c => `<button class="avatar" data-col="${c}" style="--c:${c};${c === color ? 'outline:3px solid var(--ink);outline-offset:2px' : ''}"></button>`).join('')}</div>
+      <div class="err hidden"></div>
+      <div class="panel-foot"><button class="btn grow" data-make>${icon('check', 20)}Profili oluştur</button></div>`;
+  };
+  draw();
+  panel.addEventListener('click', e => {
+    const c = e.target.closest('[data-col]');
+    if (c) { const v = $('[name=pname]', panel).value; color = c.dataset.col; draw(); $('[name=pname]', panel).value = v; return; }
+    if (!e.target.closest('[data-make]')) return;
+    const name = $('[name=pname]', panel).value.trim();
+    if (!name) { const er = $('.err', panel); er.textContent = 'Bir ad yaz.'; er.classList.remove('hidden'); return; }
+    const x = { id: 'p' + uid(), name, color, pin: '' };
+    const d = defaults(); d.profile.name = name;
+    try { localStorage.setItem(dataKey(x.id), JSON.stringify(d)); } catch (err) { toast('Profil oluşturulamadı: depolama dolu'); return; }
+    PR.list.push(x); saveProfiles();
+    switchProfile(x.id);
+  });
+  setTimeout(() => { const i = $('[name=pname]', panel); if (i) i.focus(); }, 50);
+}
+function openPinSetup() {
+  const x = activeProfile();
+  const panel = openSheet(`${head(x.pin ? 'PIN’i değiştir' : 'PIN koy')}
+    <p class="mute" style="margin-top:-6px">Profiline girerken sorulur. Basit bir kilittir; tableti kullanan biri verilere başka yollarla yine ulaşabilir.</p>
+    <div class="row"><div class="field"><label>Yeni PIN (4–8 rakam)</label><input class="input big" type="password" inputmode="numeric" maxlength="8" name="p1"></div>
+    <div class="field"><label>Tekrar</label><input class="input big" type="password" inputmode="numeric" maxlength="8" name="p2"></div></div>
+    <div class="err hidden"></div>
+    <div class="panel-foot"><button class="btn grow" data-ok>${icon('check', 20)}Kaydet</button></div>`);
+  panel.addEventListener('click', e => {
+    if (!e.target.closest('[data-ok]')) return;
+    const a = $('[name=p1]', panel).value, b = $('[name=p2]', panel).value, er = $('.err', panel);
+    if (!/^\d{4,8}$/.test(a)) { er.textContent = 'PIN 4–8 rakamdan oluşmalı.'; er.classList.remove('hidden'); return; }
+    if (a !== b) { er.textContent = 'İki PIN aynı değil.'; er.classList.remove('hidden'); return; }
+    x.pin = pinHash(a, x.id); saveProfiles(); closeSheet(); render(); toast('PIN kaydedildi');
+  });
+}
+async function deleteProfile(pid) {
+  const x = PR.list.find(p => p.id === pid); if (!x || pid === PR.active) return;
+  const d = loadOther(pid);
+  const n = d ? Object.keys(d.books).length : 0;
+  if (!await confirmBox(`“${esc(x.name)}” profili ve içindeki ${n} kitap, tüm kayıtları silinsin mi? Bu geri alınamaz.`, 'Profili sil', true)) return;
+  try { localStorage.removeItem(dataKey(pid)); localStorage.removeItem('okuma-gunlugum:timer:' + pid); } catch (e) {}
+  PR.list = PR.list.filter(p => p.id !== pid); saveProfiles();
+  try { AB && AB.removeReminder && AB.removeReminder(pid); } catch (e) {}
+  render(); toast('Profil silindi');
+}
+function profilesCard() {
+  const me = activeProfile();
+  return `<div class="card">
+    <div class="goal-head" style="margin-bottom:6px"><span class="avatar" style="--c:${me.color}">${initial(me)}</span><h3>Profiller</h3><button class="btn sm ghost" data-act="addProfile">${icon('plus', 16)}Profil ekle</button></div>
+    ${PR.list.map(x => `<div class="set-row"><div style="display:flex;gap:12px;align-items:center"><span class="avatar sm" style="--c:${x.color}">${initial(x)}</span><div><b>${esc(x.name || 'İsimsiz')}</b>${x.id === PR.active ? ' <span class="tag">sen</span>' : ''}${x.pin ? ' 🔒' : ''}</div></div>
+      ${x.id === PR.active ? '' : `<div style="display:flex;gap:8px"><button class="btn sm ghost" data-act="switchTo" data-pid="${x.id}">Geç</button><button class="btn sm danger" data-act="delProfile" data-pid="${x.id}">Sil</button></div>`}</div>`).join('')}
+    <div class="set-row"><span>Rengin</span><div class="chips">${PCOLORS.map(c => `<button class="avatar sm" data-act="profColor" data-c="${c}" style="--c:${c};${c === me.color ? 'outline:3px solid var(--ink);outline-offset:2px' : ''}" aria-label="Renk"></button>`).join('')}</div></div>
+    <div class="set-row"><div><b>PIN</b><div class="mute small">${me.pin ? 'Profiline girerken PIN soruluyor.' : 'İstersen profiline girerken PIN sorulsun.'}</div></div>
+      <div style="display:flex;gap:8px">${me.pin ? `<button class="btn sm ghost" data-act="clearPin">Kaldır</button>` : ''}<button class="btn sm" data-act="setPin">${me.pin ? 'Değiştir' : 'PIN koy'}</button></div></div>
+  </div>`;
+}
+function copyBookTo(pid, bookId) {
+  const b = S.books[bookId], x = PR.list.find(p => p.id === pid);
+  if (!b || !x) return;
+  const d = loadOther(pid);
+  if (!d) { toast('Profil açılamadı'); return; }
+  const dup = Object.values(d.books).find(o => norm(o.title) === norm(b.title) && authorKey(o.author) === authorKey(b.author));
+  if (dup) { toast(`Bu kitap ${x.name} profilinde zaten var`); return; }
+  const id = uid();
+  d.books[id] = { id, title: b.title, author: b.author || '', pages: b.pages || 0, cover: b.cover || '', country: bookCountry(b), status: 'want', addedAt: Date.now(), startedAt: null, finishedAt: null, basePage: 0, currentPage: 0 };
+  if (b.author && bookCountry(b)) d.authors[authorKey(b.author)] = bookCountry(b);
+  try { localStorage.setItem(dataKey(pid), JSON.stringify(d)); } catch (e) { toast('Kaydedilemedi: depolama dolu'); return; }
+  toast(`${x.name} profilinin okunacaklar listesine eklendi`);
+}
+function quickStats(D, startK, endK) {
+  const es = D.entries.filter(e => e.date >= startK && e.date <= endK);
+  const days = new Set(es.filter(e => e.pages > 0 || e.minutes > 0).map(e => e.date));
+  const finished = Object.values(D.books).filter(b => b.status === 'done' && b.finishedAt && b.finishedAt >= startK && b.finishedAt <= endK);
+  // güncel seri
+  const all = new Set(D.entries.filter(e => e.pages > 0 || e.minutes > 0).map(e => e.date));
+  let k = todayKey(); if (!all.has(k)) k = addDays(k, -1);
+  let st = 0; while (all.has(k)) { st++; k = addDays(k, -1); }
+  return { pages: sumPages(es), minutes: sumMin(es), days: days.size, finished, streak: st };
+}
+function togetherCard(per) {
+  const rows = PR.list.map(x => ({ x, d: loadOther(x.id) })).filter(r => r.d).map(r => ({ ...r, s: quickStats(r.d, per.startK, per.endK) }));
+  const max = Math.max(1, ...rows.map(r => r.s.pages));
+  const lead = rows.slice().sort((a, b) => b.s.pages - a.s.pages)[0];
+  return `<div class="card" style="margin-bottom:14px">
+    <div class="goal-head" style="margin-bottom:10px">${icon('chart', 24, 1.6)}<h3>Birlikte</h3><span class="mute small">${per.label}</span></div>
+    ${rows.map(r => `<div class="trow">
+      <span class="avatar" style="--c:${r.x.color}">${initial(r.x)}</span>
+      <div class="tb"><div class="tn"><b>${esc(r.x.name || 'İsimsiz')}</b>${lead && lead.s.pages > 0 && r === lead && rows.length > 1 ? ' 🏆' : ''}<span class="mute small">${fmt(r.s.pages)} sf · ${r.s.days} gün · ${r.s.finished.length} kitap${r.s.streak ? ` · 🔥 ${r.s.streak}` : ''}</span></div>
+        <div class="bar"><i style="width:${r.s.pages / max * 100}%;background:${r.x.color}"></i></div>
+        ${r.s.finished.length ? `<div class="tcov">${r.s.finished.slice(0, 8).map(b => cover(b)).join('')}</div>` : ''}</div>
+    </div>`).join('')}
+  </div>`;
 }
 
 /* ============ Yazar ülkeleri ============ */
@@ -1552,12 +1757,14 @@ function viewSummary() {
   const empty = !st.es.length && !st.finished.length;
   return `
   <div class="page-title"><h1>Okuma özeti</h1></div>
+  ${multi() ? '' : ''}
   <div class="seg" style="margin-bottom:16px">${types.map(([v, l]) => `<button data-act="sumType" data-type="${v}" class="${ui.sumType === v ? 'on' : ''}">${l}</button>`).join('')}</div>
   <div class="cal-nav">
     <button data-act="sumPrev" aria-label="Önceki">${icon('left', 26)}</button>
     <h2>${P_.label}</h2>
     <button data-act="sumNext" aria-label="Sonraki" ${future ? 'disabled style="opacity:.3"' : ''}>${icon('right', 26)}</button>
   </div>
+  ${multi() ? togetherCard(P_) : ''}
   ${empty ? `<div class="card empty-big">Bu dönemde kayıt yok.</div>` : `
   <div class="stack">
     <div class="card">
@@ -1653,6 +1860,7 @@ function pushReminders() {
   for (const b of booksArr()) if (b.status === 'done' && b.finishedAt) { const y = b.finishedAt.slice(0, 4); yearBooks[y] = (yearBooks[y] || 0) + 1; }
   const [hh, mm] = (n.time || '21:00').split(':').map(Number);
   const data = {
+    profile: PR.active, name: S.profile.name || activeProfile().name || '', multi: multi(),
     any: !!(n.daily || n.streak || n.inactivity || n.want || n.summary), daily: !!n.daily, streakWarn: !!n.streak, inactivity: !!n.inactivity,
     want: !!n.want, summary: !!n.summary, hour: hh, minute: mm, inactivityDays: n.inactivityDays || 3, dailyGoal: S.profile.dailyGoal || 40,
     lastRead: readKeys[readKeys.length - 1] || '', streakDays: streak(map), months, years, yearBooks,
@@ -1660,7 +1868,8 @@ function pushReminders() {
   };
   try { AB.setReminderData(JSON.stringify(data)); } catch (e) {}
 }
-window.onAndroidOpen = target => {
+window.onAndroidOpen = (target, pid) => {
+  if (pid && pid !== PR.active && PR.list.some(p => p.id === pid)) { switchProfile(pid, () => window.onAndroidOpen(target)); return; }
   closeSheet();
   const d = new Date();
   if (target === 'summary-month') { ui.view = 'summary'; ui.sumType = 'month'; ui.sumAnchor = new Date(d.getFullYear(), d.getMonth() - 1, 1); }
@@ -1694,6 +1903,15 @@ const actions = {
   notesBook: el => { ui.notesBook = el.dataset.id; render(); },
   setPref: el => { S.profile[el.dataset.k] = el.dataset.v; save(); render(); },
   exportData: () => exportData(),
+  exportAll: () => exportData(true),
+  pickProfile: () => openProfilePicker(true),
+  addProfile: () => openNewProfile(),
+  copyBook: el => copyBookTo(el.dataset.pid, el.dataset.id),
+  setPin: () => openPinSetup(),
+  clearPin: async () => { if (await confirmBox('PIN kaldırılsın mı?', 'Kaldır')) { activeProfile().pin = ''; saveProfiles(); render(); toast('PIN kaldırıldı'); } },
+  profColor: el => { activeProfile().color = el.dataset.c; saveProfiles(); render(); },
+  delProfile: el => deleteProfile(el.dataset.pid),
+  switchTo: el => { const x = PR.list.find(p => p.id === el.dataset.pid); if (x) askPin(x, () => switchProfile(x.id)); },
   askNotif: () => { S.profile.notifAsked = true; save(); ensureNotifPermission(true); render(); },
   dismissNotif: () => { S.profile.notifAsked = true; save(); render(); },
   testNotif: () => { ensureNotifPermission(); try { AB.testNotify(); toast('Deneme bildirimi gönderildi'); } catch (e) { toast('Bildirim gönderilemedi'); } },
@@ -1725,7 +1943,7 @@ document.addEventListener('change', e => {
   }
   if (el.dataset.pref) {
     const k = el.dataset.pref;
-    if (k === 'name') S.profile.name = el.value.trim();
+    if (k === 'name') { S.profile.name = el.value.trim(); activeProfile().name = S.profile.name; saveProfiles(); }
     else { const n = num(el.value); if (n > 0) S.profile[k] = n; }
     save(); render(); toast('Kaydedildi');
   }
@@ -1739,7 +1957,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && to
 
 /* ============ Başlat ============ */
 render();
-if (!S.profile.onboarded) onboarding();
+if (multi()) openProfilePicker(false);
+else if (!S.profile.onboarded) onboarding();
 setTimeout(pushReminders, 800);
 function handleBack() {
   if ($('#confirm').classList.contains('open')) { const bd = $('#confirm .backdrop'); if (bd) bd.click(); return true; }
