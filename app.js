@@ -1200,6 +1200,7 @@ function openBook(id) {
       ${b.status === 'reading' ? `<button class="btn soft" data-act="finishBook" data-id="${b.id}">${icon('check', 20)}Bitirdim</button>` : ''}
       ${b.status === 'want' ? `<button class="btn soft" data-act="startBook" data-id="${b.id}">${icon('bookOpen', 20)}Okumaya başla</button>` : ''}
       <button class="btn ghost" data-act="editBook" data-id="${b.id}">${icon('pencil', 18)}Düzenle</button>
+      <button class="btn danger" data-act="deleteBook" data-id="${b.id}" aria-label="Kitabı sil">${icon('trash', 18)}Sil</button>
     </div>
     ${es.length ? `<div class="section-label"><span>Kayıtlar</span><span>${s.pagesRead} sf${s.minutes ? ' · ' + fmtMin(s.minutes) : ''}</span></div>
       <div class="card">${es.map(e => entryRow(e, true, { del: true })).join('')}</div>` : ''}
@@ -1347,6 +1348,7 @@ const actions = {
   addBook: () => openAddBook(),
   book: el => openBook(el.dataset.id),
   editBook: el => openBookForm({ bookId: el.dataset.id }),
+  deleteBook: el => deleteBook(el.dataset.id),
   finishBook: el => finishBook(el.dataset.id),
   startBook: el => startBook(el.dataset.id),
   startTimer: el => startTimer(el.dataset.id),
