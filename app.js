@@ -717,33 +717,62 @@ async function deleteEntry(id) {
 
 /* ---------- Kitap ekle: arama ---------- */
 let searchSeq = 0;
-async function searchBooks(q) {
-  const enc = encodeURIComponent(q);
-  const g = fetch(`https://www.googleapis.com/books/v1/volumes?q=${enc}&maxResults=20&printType=books`)
-    .then(r => r.ok ? r.json() : {}).then(d => (d.items || []).map(it => {
-      const v = it.volumeInfo || {};
-      let img = (v.imageLinks && (v.imageLinks.thumbnail || v.imageLinks.smallThumbnail)) || '';
-      img = img.replace(/^http:/, 'https:').replace('&edge=curl', '');
-      if (img && img.includes('books.google')) img += '&fife=w300-h450';
-      return { title: [v.title, v.subtitle].filter(Boolean).join(': '), author: (v.authors || []).join(', '), pages: v.pageCount || 0, cover: img, year: (v.publishedDate || '').slice(0, 4), publisher: v.publisher || '' };
-    })).catch(() => null);
-  const o = fetch(`https://openlibrary.org/search.json?q=${enc}&limit=12&fields=title,author_name,number_of_pages_median,cover_i,first_publish_year`)
+// Türkçe karakterleri sadeleştir: "Selâm Söyle" -> "selam soyle"
+const norm = s => lower(s).replace(/['’‘`]/g, '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/ı/g, 'i').replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim();
+// Yunan, Kiril, Arap, Asya alfabeleri
+const nonLatin = s => /[Ͱ-Ͽἀ-῿Ѐ-ӿ֐-ۿ฀-๿぀-鿿가-힯]/.test(s || '');
+
+function googleSearch(q, tr) {
+  const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=30&printType=books${tr ? '&langRestrict=tr' : ''}`;
+  return fetch(url).then(r => r.ok ? r.json() : {}).then(d => (d.items || []).map(it => {
+    const v = it.volumeInfo || {};
+    let img = (v.imageLinks && (v.imageLinks.thumbnail || v.imageLinks.smallThumbnail)) || '';
+    img = img.replace(/^http:/, 'https:').replace('&edge=curl', '');
+    if (img && img.includes('books.google')) img += '&fife=w300-h450';
+    return { title: [v.title, v.subtitle].filter(Boolean).join(': '), author: (v.authors || []).join(', '), pages: v.pageCount || 0, cover: img, year: (v.publishedDate || '').slice(0, 4), publisher: v.publisher || '', lang: v.language || '' };
+  })).catch(() => null);
+}
+function olSearch(q) {
+  return fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(q)}&limit=20&fields=title,author_name,number_of_pages_median,cover_i,first_publish_year,publisher,language`)
     .then(r => r.ok ? r.json() : {}).then(d => (d.docs || []).map(x => ({
       title: x.title || '', author: (x.author_name || []).slice(0, 3).join(', '), pages: x.number_of_pages_median || 0,
-      cover: x.cover_i ? `https://covers.openlibrary.org/b/id/${x.cover_i}-M.jpg` : '', year: x.first_publish_year ? String(x.first_publish_year) : '', publisher: '',
+      cover: x.cover_i ? `https://covers.openlibrary.org/b/id/${x.cover_i}-M.jpg` : '', year: x.first_publish_year ? String(x.first_publish_year) : '',
+      publisher: '', lang: (x.language || []).includes('tur') ? 'tr' : '',
     }))).catch(() => null);
-  const [a, b] = await Promise.all([g, o]);
-  if (a === null && b === null) throw new Error('offline');
+}
+async function searchBooks(q) {
+  const words = q.trim().split(/\s+/);
+  const base = words.length > 1 ? words.slice(0, -1).join(' ') : '';
+  // Yarım yazılmış son kelime için bir de onsuz ara; Türkçe baskıları ayrıca iste
+  const jobs = [googleSearch(q, true), googleSearch(q, false), olSearch(q)];
+  if (base) jobs.push(googleSearch(base, true), googleSearch(base, false));
+  const lists = await Promise.all(jobs);
+  if (lists.every(l => l === null)) throw new Error('offline');
+
+  const qt = norm(q).split(' ').filter(Boolean);
+  const matches = r => {
+    const ws = norm(r.title + ' ' + r.author).split(' ');
+    return qt.every(t => ws.some(w => w.startsWith(t)));
+  };
   const seen = new Map();
-  for (const r of [...(a || []), ...(b || [])]) {
-    if (!r.title) continue;
-    const key = lower(r.title).replace(/[^a-zçğıöşü0-9]/g, '') + '|' + lower(r.author).split(',')[0].replace(/[^a-zçğıöşü]/g, '');
+  let order = 0;
+  for (const list of lists) for (const r of (list || [])) {
+    if (!r.title || nonLatin(r.title)) continue;
+    const key = norm(r.title) + '|' + norm(r.author.split(',')[0]) + '|' + norm(r.publisher);
     const prev = seen.get(key);
-    if (!prev) seen.set(key, r);
-    else { if (!prev.cover && r.cover) prev.cover = r.cover; if (!prev.pages && r.pages) prev.pages = r.pages; }
+    if (prev) {
+      if (!prev.cover && r.cover) prev.cover = r.cover;
+      if (!prev.pages && r.pages) prev.pages = r.pages;
+      if (!prev.lang && r.lang) prev.lang = r.lang;
+      continue;
+    }
+    r._i = order++;
+    seen.set(key, r);
   }
-  const list = [...seen.values()];
-  return list.map((r, i) => [r, i]).sort((x, y) => ((y[0].cover ? 1 : 0) - (x[0].cover ? 1 : 0)) * 6 + (x[1] - y[1])).map(x => x[0]).slice(0, 24);
+  const score = r => (matches(r) ? 100 : 0) + (r.lang === 'tr' ? 20 : 0) + (nonLatin(r.author) ? -15 : 0) + (r.cover ? 10 : 0) + (r.pages ? 3 : 0);
+  let all = [...seen.values()];
+  if (all.some(matches)) all = all.filter(matches); // eşleşen varsa alakasızları gösterme
+  return all.sort((x, y) => score(y) - score(x) || x._i - y._i).slice(0, 30);
 }
 function openAddBook() {
   let results = [], q = '', state = 'idle';
@@ -759,7 +788,7 @@ function openAddBook() {
     else if (state === 'error') box.innerHTML = `<div class="search-state">Arama yapılamadı. İnternet bağlantını kontrol et ya da kitabı elle ekle.</div>`;
     else if (state === 'done' && !results.length) box.innerHTML = `<div class="search-state">Sonuç bulunamadı. Farklı yaz ya da elle ekle.</div>`;
     else if (state === 'idle') box.innerHTML = `<div class="search-state">Kitabın adını yaz, kapağı ve sayfa sayısıyla birlikte gelsin.</div>`;
-    else box.innerHTML = results.map((r, i) => `<button class="result" data-r="${i}">${cover(r)}<div><div class="t">${esc(r.title)}</div><div class="m">${esc([r.author, r.year, r.pages ? r.pages + ' sf' : ''].filter(Boolean).join(' · '))}</div></div></button>`).join('');
+    else box.innerHTML = results.map((r, i) => `<button class="result" data-r="${i}">${cover(r)}<div><div class="t">${esc(r.title)}</div><div class="m">${esc([r.author, r.publisher, r.year, r.pages ? r.pages + ' sf' : ''].filter(Boolean).join(' · '))}</div></div></button>`).join('');
   };
   drawResults();
   let deb;
