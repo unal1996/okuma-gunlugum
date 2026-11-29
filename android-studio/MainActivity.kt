@@ -1,6 +1,9 @@
 package com.example.okumagunlugum
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.net.Uri
 import android.os.Bundle
 import android.webkit.JavascriptInterface
@@ -14,6 +17,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
@@ -29,6 +33,13 @@ class MainActivity : ComponentActivity() {
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingBackup: String? = null
     private val pool = Executors.newFixedThreadPool(6)
+    private var pendingOpen: String? = null
+
+    // Bildirim izni (Android 13 ve üstü)
+    private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        web.evaluateJavascript("window.onNotifPermission && window.onNotifPermission($granted)", null)
+        Reminders.schedule(applicationContext)
+    }
 
     // Kapak fotoğrafı ve yedek dosyası seçmek için
     private val pickFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -73,8 +84,16 @@ class MainActivity : ComponentActivity() {
         web.settings.allowFileAccess = true
         web.addJavascriptInterface(Bridge(), "OkumaAndroid")
 
+        // Bildirime dokunarak açıldıysa ilgili sayfaya git
+        pendingOpen = intent?.getStringExtra("open")
+
         // Uygulama dışı linkler tarayıcıda açılsın
         web.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String?) {
+                pendingOpen?.let { openPage(it) }
+                pendingOpen = null
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (request.url.scheme == "file") return false
                 try { startActivity(Intent(Intent.ACTION_VIEW, request.url)) } catch (_: Exception) {}
@@ -112,7 +131,22 @@ class MainActivity : ComponentActivity() {
         })
 
         web.loadUrl("file:///android_asset/index.html")
+        Reminders.schedule(applicationContext)
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra("open")?.let { openPage(it) }
+    }
+
+    private fun openPage(target: String) {
+        web.evaluateJavascript("window.onAndroidOpen && window.onAndroidOpen(${JSONObject.quote(target)})", null)
+    }
+
+    private fun notifAllowedNow(): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     // Kitapçı sayfasını indirir (Kitapyurdu, BKM, D&R, İdefix). Ayıklama app.js'te yapılır.
     private fun download(url: String): Triple<Boolean, String, String> {
@@ -146,6 +180,28 @@ class MainActivity : ComponentActivity() {
     }
 
     inner class Bridge {
+        @JavascriptInterface
+        fun setReminderData(json: String) { Reminders.save(applicationContext, json) }
+
+        @JavascriptInterface
+        fun postNotif(title: String, text: String) { Reminders.show(applicationContext, 5, title, text, "home") }
+
+        @JavascriptInterface
+        fun testNotify() {
+            Reminders.show(applicationContext, 6, "Deneme bildirimi 📖", "Bildirimler çalışıyor. Hatırlatmalar her gün seçtiğin saatte gelecek.", "home")
+        }
+
+        @JavascriptInterface
+        fun notifAllowed(): Boolean = notifAllowedNow()
+
+        @JavascriptInterface
+        fun requestNotif() {
+            runOnUiThread {
+                if (Build.VERSION.SDK_INT >= 33 && !notifAllowedNow()) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+                else web.evaluateJavascript("window.onNotifPermission && window.onNotifPermission(${notifAllowedNow()})", null)
+            }
+        }
+
         @JavascriptInterface
         fun httpGet(id: String, url: String) {
             pool.execute {

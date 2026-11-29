@@ -299,3 +299,23 @@ textarea.input{height:auto;min-height:84px;padding:12px 14px;resize:vertical;lin
   .set-row{flex-wrap:wrap}
   .set-row .seg{min-width:0;width:100%}
 }
+
+/* Özet */
+.sum-chart{display:flex;align-items:flex-end;gap:3px;height:150px;margin-top:18px;padding-bottom:20px}
+.sb{flex:1;height:100%;display:flex;flex-direction:column;justify-content:flex-end;position:relative;min-width:0}
+.sb i{display:block;background:var(--accent);border-radius:4px 4px 1px 1px;min-height:0}
+.sb.fut i{background:var(--line)}
+.sb span{position:absolute;bottom:-20px;left:50%;transform:translateX(-50%);font-size:11px;color:var(--mute);white-space:nowrap}
+.hl{display:flex;gap:12px;align-items:center}
+.hl .he{font-size:26px;flex:none}
+.hl b{display:block;font-size:16px;line-height:1.3;margin-top:2px}
+.crow{display:grid;grid-template-columns:30px 130px 1fr 34px;gap:10px;align-items:center;padding:6px 0}
+.crow .cf{font-size:22px}
+.crow b{text-align:right}
+@media (max-width:600px){.crow{grid-template-columns:26px 90px 1fr 28px}}
+/* Anahtar (switch) */
+input.sw{appearance:none;-webkit-appearance:none;width:52px;height:30px;border-radius:15px;background:var(--line);position:relative;flex:none;cursor:pointer;transition:background .2s;margin:0}
+input.sw::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .2s}
+input.sw:checked{background:var(--accent)}
+input.sw:checked::after{transform:translateX(22px)}
+.set-row input[type=time].input{width:120px}

@@ -68,6 +68,9 @@ const P = {
   download: '<path d="M12 3v12m-5-5 5 5 5-5M4 21h16"/>',
   upload: '<path d="M12 16V4m-5 5 5-5 5 5M4 21h16"/>',
   more: '<path d="M5 12h.01M12 12h.01M19 12h.01"/>',
+  chart: '<path d="M4 20V11M10 20V5M16 20v-6M21 20H3"/>',
+  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
   bookOpen: '<path d="M12 7v14M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
   target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
 };
@@ -82,7 +85,8 @@ const plug = n => plugins[n] || (plugins[n] = Cap && Cap.registerPlugin ? Cap.re
 
 /* ============ Veri ============ */
 function defaults() {
-  return { v: 1, profile: { name: '', dailyGoal: 40, yearGoal: 12, theme: 'system', onboarded: false, lastBackup: null }, books: {}, entries: [] };
+  return { v: 1, profile: { name: '', dailyGoal: 40, yearGoal: 12, theme: 'system', onboarded: false, lastBackup: null, notifAsked: false,
+    notif: { daily: true, streak: true, inactivity: true, goal: true, want: true, summary: true, time: '21:00', inactivityDays: 3 } }, books: {}, entries: [], authors: {} };
 }
 function load() {
   try {
@@ -93,7 +97,8 @@ function load() {
 }
 function normalize(d) {
   const df = defaults();
-  const out = { v: 1, profile: { ...df.profile, ...(d && d.profile) }, books: {}, entries: [] };
+  const out = { v: 1, profile: { ...df.profile, ...(d && d.profile) }, books: {}, entries: [], authors: { ...((d && d.authors) || {}) } };
+  out.profile.notif = { ...df.profile.notif, ...((d && d.profile && d.profile.notif) || {}) };
   for (const [id, b] of Object.entries((d && d.books) || {})) {
     if (b && b.title) out.books[id] = { ...b, id };
   }
@@ -102,9 +107,11 @@ function normalize(d) {
 }
 let S = load();
 let persistAsked = false;
+let pushT;
 function save() {
   try { localStorage.setItem(LS, JSON.stringify(S)); }
   catch (e) { toast('Kaydedilemedi: depolama dolu olabilir. Ayarlar’dan yedek alıp bazı kapak fotoğraflarını kaldır.'); }
+  clearTimeout(pushT); pushT = setTimeout(pushReminders, 600);
   if (!persistAsked && navigator.storage && navigator.storage.persist) {
     persistAsked = true;
     navigator.storage.persist().catch(() => {});
@@ -116,6 +123,8 @@ const ui = {
   calMonth: (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })(),
   booksTab: 'reading',
   notesBook: 'all',
+  sumType: 'month',
+  sumAnchor: (() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); })(),
 };
 
 /* ============ Hesaplamalar ============ */
@@ -218,7 +227,7 @@ setInterval(() => { if (timer) $$('[data-clock]').forEach(el => { el.textContent
 /* ============ Görünümler ============ */
 function render() {
   applyTheme();
-  const views = { home: viewHome, calendar: viewCalendar, books: viewBooks, notes: viewNotes, settings: viewSettings };
+  const views = { home: viewHome, calendar: viewCalendar, books: viewBooks, notes: viewNotes, settings: viewSettings, summary: viewSummary };
   $('#app').innerHTML = (views[ui.view] || viewHome)();
   renderNav();
   if (ui.view === 'settings' && isNative) {
@@ -226,7 +235,7 @@ function render() {
   }
 }
 function renderNav() {
-  const items = [['home', 'home', 'Ana Sayfa'], ['calendar', 'calendar', 'Takvim'], ['books', 'book', 'Kitaplar'], ['notes', 'note', 'Notlar']];
+  const items = [['home', 'home', 'Ana Sayfa'], ['calendar', 'calendar', 'Takvim'], ['books', 'book', 'Kitaplar'], ['summary', 'chart', 'Özet'], ['notes', 'note', 'Notlar']];
   $('#nav').innerHTML = `<div class="wrap">${items.map(([v, i, l]) =>
     `<button data-act="nav" data-view="${v}" class="${ui.view === v ? 'on' : ''}">${icon(i, 24)}<span>${l}</span></button>`).join('')}</div>`;
 }
@@ -289,6 +298,11 @@ function viewHome() {
   }
 
   const dGoal = Math.max(1, p.dailyGoal || 40);
+  let notifBanner = '';
+  if (AB && AB.notifAllowed && !p.notifAsked) {
+    let allowed = true; try { allowed = AB.notifAllowed(); } catch (e) {}
+    if (!allowed) notifBanner = `<div class="banner" style="background:var(--accent-soft)">${icon('bell', 20)}<span>Akşam hatırlatmaları ve özetler için bildirimlere izin ver.</span><button class="btn sm" data-act="askNotif">İzin ver</button><button class="xbtn" style="width:36px;height:36px" data-act="dismissNotif" aria-label="Kapat">${icon('x', 16)}</button></div>`;
+  }
   return `
   <header class="top">
     <div><div class="hello">${greet}</div><h1>${esc(p.name || 'Okur')}</h1></div>
@@ -298,7 +312,7 @@ function viewHome() {
       <button class="round" data-act="nav" data-view="settings" aria-label="Ayarlar">${icon('gear')}</button>
     </div>
   </header>
-  ${backup}
+  ${notifBanner}${backup}
   <div class="stack">
     <div class="card">
       <div class="streak-head">
@@ -457,9 +471,11 @@ function viewBooks() {
     return `<button class="btile" data-act="book" data-id="${b.id}">${cover(b)}<div class="t">${esc(b.title)}</div>${sub ? `<div class="a">${sub}</div>` : ''}${extra}</button>`;
   }).join('');
   const emptyTxt = { reading: 'Şu an okuduğun kitap yok.', want: 'Okuma listen boş.', done: 'Henüz bitirdiğin kitap eklenmedi.' }[ui.booksTab];
+  const planHTML = ui.booksTab === 'want' && list.length ? planCard() : '';
   return `
   <div class="page-title"><h1>Kitaplarım</h1><button class="btn sm" data-act="addBook">${icon('plus', 18)}Kitap ekle</button></div>
   <div class="tabs">${Object.keys(labels).map(k => `<button data-act="booksTab" data-tab="${k}" class="${ui.booksTab === k ? 'on' : ''}">${labels[k]}<span class="cnt">${groups[k].length}</span></button>`).join('')}</div>
+  ${planHTML}
   ${list.length ? `<div class="book-grid">${tiles}</div>` : `<div class="card empty-big">${emptyTxt}<br><button class="btn" data-act="addBook">${icon('plus', 20)}Kitap ekle</button></div>`}
   `;
 }
@@ -494,12 +510,13 @@ function viewSettings() {
       <div class="set-row"><span>${new Date().getFullYear()} kitap hedefi</span><input class="input" type="number" inputmode="numeric" min="1" data-pref="yearGoal" value="${p.yearGoal}"></div>
       <div class="set-row"><span>Tema</span>${seg('theme', p.theme, [['system', 'Otomatik'], ['light', 'Açık'], ['dark', 'Koyu']])}</div>
     </div>
+    ${AB && AB.setReminderData ? notifSettings() : ''}
     <div class="card">
       <div class="set-row"><div><b>Yedek al</b><div class="mute small">Tüm kitaplar, kayıtlar ve notlar tek dosyada.${p.lastBackup ? ` Son yedek: ${fmtDate(p.lastBackup, true)}.` : ''}</div></div><button class="btn sm" data-act="exportData">${icon('download', 18)}İndir</button></div>
       <div class="set-row"><div><b>Yedekten geri yükle</b><div class="mute small">Mevcut verilerin yerine yedekteki gelir.</div></div><label class="btn sm ghost filebtn">${icon('upload', 18)}Dosya seç<input type="file" accept="application/json,.json" data-act-change="importData"></label></div>
       <div class="set-row"><div><b>Tüm verileri sil</b><div class="mute small">${booksArr().length} kitap, ${total} kayıt.</div></div><button class="btn sm danger" data-act="wipe">Sil</button></div>
     </div>
-    <p class="mute small" style="text-align:center">Okuma Günlüğüm<span data-ver></span> · Veriler yalnızca bu cihazda saklanır.<br>Kitap arama: Google Books ve Open Library.</p>
+    <p class="mute small" style="text-align:center">Okuma Günlüğüm<span data-ver></span> · Veriler yalnızca bu cihazda saklanır.<br>Kitap arama: Google Books, Open Library ve Türk kitapçıları. Yazar ülkeleri: Wikidata.</p>
   </div>`;
 }
 
@@ -689,9 +706,14 @@ function openLog({ entryId, bookId, date, minutes, fromTimer } = {}) {
       syncBook(b.id);
     }
     if (fromTimer) { timer = null; saveTimer(); }
+    const tk = todayKey();
+    const beforeToday = sumPages(S.entries.filter(x => x.date === tk && x.id !== entry.id)) + (editing && editing.date === tk ? 0 : 0);
     save();
     closeSheet();
     render();
+    const afterToday = sumPages(S.entries.filter(x => x.date === tk));
+    const dg = S.profile.dailyGoal || 40;
+    if (st.date === tk && beforeToday < dg && afterToday >= dg) notifyGoal('Günlük hedef tamam 🎯', `Bugün ${afterToday} sayfa okudun. Böyle devam!`);
     if (st.finish && b) celebrate(b);
     else toast(editing ? 'Kayıt güncellendi' : `Kaydedildi${pages ? ` · +${pages} sayfa` : ''}`);
   }
@@ -700,6 +722,15 @@ function celebrate(b) {
   const y = new Date().getFullYear();
   const n = finishedInYear(y).length;
   toast(`🎉 “${b.title}” bitti! ${y} için ${n}/${S.profile.yearGoal} kitap.`);
+  const g = S.profile.yearGoal || 12;
+  if (n === g) notifyGoal(`${y} hedefine ulaştın 🎉`, `${g} kitabı tamamladın. Harika bir yıl!`);
+  else if (n === Math.ceil(g / 2)) notifyGoal('Yıllık hedefin yarısındasın 📚', `${y} için ${n}/${g} kitap. Yarısı tamam!`);
+  else notifyGoal('Bir kitap daha bitti 📖', `“${b.title}” bitti. ${y} için ${n}/${g} kitap.`);
+  if (b.author && !bookCountry(b)) autoCountry(b);
+}
+function notifyGoal(title, text) {
+  if (!AB || !AB.postNotif || !S.profile.notif.goal) return;
+  try { AB.postNotif(title, text); } catch (e) {}
 }
 
 async function deleteEntry(id) {
@@ -1034,10 +1065,11 @@ function openBookForm({ bookId, prefill } = {}) {
   const t = todayKey();
   const f = editing ? {
     title: editing.title, author: editing.author || '', pages: editing.pages || '', cover: editing.cover || '',
-    status: editing.status, start: editing.startedAt || t, end: editing.finishedAt || t, current: '', spread: false,
+    status: editing.status, start: editing.startedAt || t, end: editing.finishedAt || t, current: '', spread: false, country: bookCountry(editing),
   } : {
     title: (prefill && prefill.title) || '', author: (prefill && prefill.author) || '', pages: (prefill && prefill.pages) || '',
     cover: (prefill && prefill.cover) || '', status: 'reading', start: t, end: t, current: '', spread: true,
+    country: (prefill && prefill.author && S.authors[authorKey(prefill.author)]) || '',
   };
   let error = '';
   const panel = openSheet('');
@@ -1072,6 +1104,8 @@ function openBookForm({ bookId, prefill } = {}) {
         <div class="field"><label>Yazar</label><input class="input" name="author" value="${esc(f.author)}" placeholder="Yazar"></div>
         <div class="field" style="flex:.6"><label>Sayfa sayısı</label><input class="input" type="number" inputmode="numeric" min="1" name="pages" value="${f.pages}" placeholder="Örn. 264"></div>
       </div>
+      <div class="field"><label>Yazarın ülkesi <span class="faint">(özet için · boş bırakırsan bulmaya çalışırım)</span></label><input class="input" name="country" list="country-list" value="${esc(f.country)}" placeholder="Örn. Türkiye" autocomplete="off">
+        <datalist id="country-list">${COUNTRY_NAMES.map(c => `<option value="${c}">`).join('')}</datalist></div>
       <span class="flabel">Durum</span>${statusSeg}
       ${extra}
       ${error ? `<div class="err">${error}</div>` : ''}
@@ -1123,6 +1157,7 @@ function openBookForm({ bookId, prefill } = {}) {
       if (f.status !== 'want') b.startedAt = f.start;
       if (f.status === 'done') b.finishedAt = f.end;
       S.entries.forEach(e => { if (e.bookId === b.id) e.bookTitle = b.title; });
+      setCountry(b, f.country);
       syncBook(b.id);
       save(); closeSheet(); render(); toast('Kitap güncellendi');
       return;
@@ -1145,6 +1180,8 @@ function openBookForm({ bookId, prefill } = {}) {
       if (f.spread) { const n = distribute(b, 0, pages, f.start, f.end); msg = `Kitap eklendi · ${n} güne dağıtıldı`; }
       else b.basePage = pages;
     }
+    setCountry(b, f.country);
+    if (!b.country && b.author) autoCountry(b);
     syncBook(b.id);
     save(); closeSheet();
     ui.booksTab = f.status;
@@ -1338,6 +1375,302 @@ function onboarding() {
   });
 }
 
+/* ============ Yazar ülkeleri ============ */
+const COUNTRIES = {
+  'Türkiye': 'TR', 'ABD': 'US', 'İngiltere': 'GB', 'Fransa': 'FR', 'Almanya': 'DE', 'Rusya': 'RU', 'İtalya': 'IT', 'İspanya': 'ES',
+  'Yunanistan': 'GR', 'Japonya': 'JP', 'Kolombiya': 'CO', 'Arjantin': 'AR', 'Brezilya': 'BR', 'Şili': 'CL', 'Meksika': 'MX', 'Peru': 'PE',
+  'Uruguay': 'UY', 'Küba': 'CU', 'Portekiz': 'PT', 'Avusturya': 'AT', 'İsviçre': 'CH', 'Çekya': 'CZ', 'Polonya': 'PL', 'Macaristan': 'HU',
+  'İsveç': 'SE', 'Norveç': 'NO', 'Danimarka': 'DK', 'Finlandiya': 'FI', 'İzlanda': 'IS', 'Hollanda': 'NL', 'Belçika': 'BE', 'İrlanda': 'IE',
+  'Kanada': 'CA', 'Avustralya': 'AU', 'Yeni Zelanda': 'NZ', 'Çin': 'CN', 'Hindistan': 'IN', 'Güney Kore': 'KR', 'İran': 'IR', 'Mısır': 'EG',
+  'Lübnan': 'LB', 'Filistin': 'PS', 'İsrail': 'IL', 'Suriye': 'SY', 'Irak': 'IQ', 'Nijerya': 'NG', 'Güney Afrika': 'ZA', 'Kenya': 'KE',
+  'Romanya': 'RO', 'Bulgaristan': 'BG', 'Sırbistan': 'RS', 'Hırvatistan': 'HR', 'Bosna-Hersek': 'BA', 'Arnavutluk': 'AL', 'Makedonya': 'MK',
+  'Azerbaycan': 'AZ', 'Kazakistan': 'KZ', 'Kırgızistan': 'KG', 'Özbekistan': 'UZ', 'Türkmenistan': 'TM', 'Ukrayna': 'UA', 'Gürcistan': 'GE',
+  'Ermenistan': 'AM', 'Belarus': 'BY', 'Litvanya': 'LT', 'Letonya': 'LV', 'Estonya': 'EE', 'Slovakya': 'SK', 'Slovenya': 'SI', 'Kıbrıs': 'CY',
+  'Fas': 'MA', 'Cezayir': 'DZ', 'Tunus': 'TN', 'Pakistan': 'PK', 'Afganistan': 'AF', 'Endonezya': 'ID', 'Vietnam': 'VN', 'Tayvan': 'TW',
+};
+const COUNTRY_NAMES = Object.keys(COUNTRIES);
+const COUNTRY_ALIAS = {
+  'amerika birlesik devletleri': 'ABD', 'united states': 'ABD', 'united states of america': 'ABD', 'birlesik krallik': 'İngiltere',
+  'united kingdom': 'İngiltere', 'buyuk britanya': 'İngiltere', 'iskocya': 'İngiltere', 'galler': 'İngiltere', 'kuzey irlanda': 'İngiltere',
+  'osmanli imparatorlugu': 'Türkiye', 'ottoman empire': 'Türkiye', 'turkey': 'Türkiye', 'turkiye cumhuriyeti': 'Türkiye',
+  'rusya imparatorlugu': 'Rusya', 'sovyetler birligi': 'Rusya', 'sovyet sosyalist cumhuriyetler birligi': 'Rusya', 'soviet union': 'Rusya', 'russian empire': 'Rusya', 'russia': 'Rusya',
+  'alman imparatorlugu': 'Almanya', 'nazi almanyasi': 'Almanya', 'bati almanya': 'Almanya', 'dogu almanya': 'Almanya', 'germany': 'Almanya', 'prusya krallligi': 'Almanya', 'prusya kralligi': 'Almanya', 'weimar cumhuriyeti': 'Almanya',
+  'avusturya macaristan': 'Avusturya', 'avusturya imparatorlugu': 'Avusturya', 'cekoslovakya': 'Çekya', 'cek cumhuriyeti': 'Çekya',
+  'yunanistan kralligi': 'Yunanistan', 'greece': 'Yunanistan', 'italya kralligi': 'İtalya', 'fransa kralligi': 'Fransa', 'ispanya kralligi': 'İspanya',
+  'japonya imparatorlugu': 'Japonya', 'cin halk cumhuriyeti': 'Çin', 'cin cumhuriyeti': 'Tayvan', 'kore cumhuriyeti': 'Güney Kore', 'british raj': 'Hindistan', 'britanya hindistani': 'Hindistan',
+  'kuzey makedonya': 'Makedonya', 'bosna hersek': 'Bosna-Hersek', 'cekya': 'Çekya', 'iran imparatorlugu': 'İran', 'pehlevi hanedani': 'İran',
+  'france': 'Fransa', 'italy': 'İtalya', 'spain': 'İspanya', 'japan': 'Japonya', 'colombia': 'Kolombiya', 'argentina': 'Arjantin', 'brazil': 'Brezilya',
+};
+function mapCountry(label) {
+  const n = norm(label);
+  if (!n) return '';
+  if (COUNTRY_ALIAS[n]) return COUNTRY_ALIAS[n];
+  const hit = COUNTRY_NAMES.find(c => norm(c) === n);
+  if (hit) return hit;
+  const stripped = n.replace(/ (kralligi|imparatorlugu|cumhuriyeti|federasyonu|krallik)$/, '');
+  return COUNTRY_NAMES.find(c => norm(c) === stripped) || label;
+}
+const flag = c => { const code = COUNTRIES[c]; return code ? String.fromCodePoint(...[...code].map(ch => 127397 + ch.charCodeAt(0))) : '🏳️'; };
+const authorKey = a => norm(latinize(String(a || '').split(',')[0]));
+const bookCountry = b => (b && (b.country || S.authors[authorKey(b.author)])) || '';
+function setCountry(b, c) {
+  c = String(c || '').trim();
+  if (c) c = mapCountry(c);
+  b.country = c;
+  if (c && b.author) S.authors[authorKey(b.author)] = c;
+}
+const countryTried = new Set();
+const WD = 'https://www.wikidata.org/w/api.php?format=json&origin=*&';
+async function wikidataCountry(name) {
+  for (const lang of ['tr', 'en']) {
+    const s = await fetch(WD + `action=wbsearchentities&search=${enc(name)}&language=${lang}&uselang=tr&type=item&limit=8`).then(r => r.json()).catch(() => null);
+    const cands = (s && s.search) || [];
+    const pick = cands.find(c => /yazar|şair|romancı|öykü|gazeteci|filozof|düşünür|tarihçi|akademisyen|writer|novelist|poet|author|essayist|journalist|philosoph|historian|playwright|oyun yazarı/i.test(c.description || ''));
+    if (!pick) continue;
+    const e = await fetch(WD + `action=wbgetentities&ids=${pick.id}&props=claims`).then(r => r.json()).catch(() => null);
+    const ent = e && e.entities && e.entities[pick.id];
+    const p27 = ((ent && ent.claims && ent.claims.P27) || []).filter(c => c.mainsnak && c.mainsnak.datavalue && c.rank !== 'deprecated');
+    if (!p27.length) return '';
+    const ids = p27.map(c => c.mainsnak.datavalue.value.id);
+    const l = await fetch(WD + `action=wbgetentities&ids=${ids.join('|')}&props=labels&languages=tr|en`).then(r => r.json()).catch(() => null);
+    const labels = ids.map(id => { const x = l && l.entities && l.entities[id]; return (x && x.labels && ((x.labels.tr && x.labels.tr.value) || (x.labels.en && x.labels.en.value))) || ''; });
+    const mapped = labels.map(mapCountry).filter(Boolean);
+    const pref = p27.findIndex(c => c.rank === 'preferred');
+    if (pref >= 0 && mapped[pref]) return mapped[pref];
+    const modern = mapped.filter(c => COUNTRIES[c]);
+    const uniq = [...new Set(modern)];
+    if (uniq.length === 1) return uniq[0];
+    if (uniq.length > 1) return uniq.find(c => c !== 'Türkiye') && uniq.includes('Türkiye') && !labels.some(x => /osmanl|ottoman/i.test(x)) ? 'Türkiye' : uniq[uniq.length - 1];
+    return mapped[mapped.length - 1] || '';
+  }
+  return '';
+}
+async function autoCountry(b) {
+  const k = authorKey(b.author);
+  if (!k) return;
+  if (S.authors[k]) { if (!b.country) { b.country = S.authors[k]; save(); } return; }
+  if (countryTried.has(k)) return;
+  countryTried.add(k);
+  try {
+    const c = await wikidataCountry(latinize(b.author.split(',')[0]).trim());
+    if (c) {
+      S.authors[k] = c;
+      for (const x of booksArr()) if (!x.country && authorKey(x.author) === k) x.country = c;
+      save();
+      if (ui.view === 'summary' || $('#sheet').classList.contains('open') === false) render();
+    }
+  } catch (e) {}
+}
+
+/* ============ Özet ============ */
+const SHORT = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
+function periodOf(type, anchor) {
+  const y = anchor.getFullYear(), m = anchor.getMonth();
+  const len = { month: 1, quarter: 3, half: 6, year: 12 }[type];
+  const sm = type === 'month' ? m : type === 'quarter' ? Math.floor(m / 3) * 3 : type === 'half' ? (m < 6 ? 0 : 6) : 0;
+  const start = new Date(y, sm, 1), endD = new Date(y, sm + len, 0);
+  let label;
+  if (type === 'month') label = `${MONTHS[sm]} ${y}`;
+  else if (type === 'year') label = `${y}`;
+  else label = `${SHORT[sm]} – ${SHORT[sm + len - 1]} ${y}`;
+  return { start, startK: keyOf(start), endK: keyOf(endD), label, len, prev: new Date(y, sm - len, 1), next: new Date(y, sm + len, 1) };
+}
+function periodStats(startK, endK) {
+  const t = todayKey();
+  const es = S.entries.filter(e => e.date >= startK && e.date <= endK);
+  const readEs = es.filter(e => e.pages > 0 || e.minutes > 0);
+  const days = new Set(readEs.map(e => e.date));
+  const lastK = endK < t ? endK : t;
+  const elapsed = startK > t ? 0 : diffDays(startK, lastK) + 1;
+  let best = 0, run = 0, k = startK;
+  if (elapsed) { for (let i = 0; i < elapsed; i++) { if (days.has(k)) { run++; best = Math.max(best, run); } else run = 0; k = addDays(k, 1); } }
+  const byDay = {}, byBook = {}, byAuthor = {};
+  for (const e of es) {
+    byDay[e.date] = (byDay[e.date] || 0) + (e.pages || 0);
+    byBook[e.bookId] = (byBook[e.bookId] || 0) + (e.pages || 0);
+    const b = bookOf(e);
+    if (b.author) { const a = latinize(b.author.split(',')[0]).trim(); byAuthor[a] = (byAuthor[a] || 0) + (e.pages || 0); }
+  }
+  const top = o => Object.entries(o).sort((a, b) => b[1] - a[1])[0] || null;
+  const finished = booksArr().filter(b => b.status === 'done' && b.finishedAt && b.finishedAt >= startK && b.finishedAt <= endK).sort((a, b) => a.finishedAt.localeCompare(b.finishedAt));
+  const bookIds = new Set([...readEs.map(e => e.bookId), ...finished.map(b => b.id)]);
+  const books = [...bookIds].map(id => S.books[id]).filter(Boolean);
+  const pages = sumPages(es), minutes = sumMin(es);
+  const timed = es.filter(e => e.minutes > 0 && e.pages > 0);
+  return {
+    es, pages, minutes, readDays: days.size, elapsed, avg: elapsed ? pages / elapsed : 0, streak: best, byDay,
+    bestDay: top(byDay), topBook: top(byBook), topAuthor: top(byAuthor), finished, books,
+    speed: sumMin(timed) >= 20 ? sumPages(timed) / sumMin(timed) * 60 : 0,
+    quotes: es.filter(e => e.quote).sort((a, b) => b.date.localeCompare(a.date)).slice(0, 4),
+  };
+}
+function viewSummary() {
+  const P_ = periodOf(ui.sumType, ui.sumAnchor);
+  const st = periodStats(P_.startK, P_.endK);
+  const pp = periodOf(ui.sumType, P_.prev);
+  const prev = periodStats(pp.startK, pp.endK);
+  const t = todayKey();
+  const future = P_.startK > t;
+  const types = [['month', 'Ay'], ['quarter', '3 Ay'], ['half', '6 Ay'], ['year', 'Yıl']];
+  let cmp = '';
+  if (prev.pages > 0 && st.pages > 0) {
+    const d = Math.round((st.pages - prev.pages) / prev.pages * 100);
+    const nm = { month: 'geçen aya', quarter: 'önceki 3 aya', half: 'önceki 6 aya', year: 'geçen yıla' }[ui.sumType];
+    cmp = `<div class="pace ${d >= 0 ? 'ahead' : 'behind'}" style="margin-top:4px">${nm} göre ${d >= 0 ? '%' + d + ' daha fazla' : '%' + (-d) + ' daha az'} sayfa</div>`;
+  }
+  // Grafik: ay için günlük, diğerleri için aylık
+  let bars = [];
+  if (ui.sumType === 'month') {
+    const n = diffDays(P_.startK, P_.endK) + 1;
+    for (let i = 0; i < n; i++) { const k = addDays(P_.startK, i); bars.push({ v: st.byDay[k] || 0, l: (i + 1) % 5 === 0 || i === 0 ? String(i + 1) : '', future: k > t }); }
+  } else {
+    for (let i = 0; i < P_.len; i++) {
+      const d = new Date(P_.start.getFullYear(), P_.start.getMonth() + i, 1), mk = keyOf(d).slice(0, 7);
+      bars.push({ v: sumPages(st.es.filter(e => e.date.startsWith(mk))), l: SHORT[d.getMonth()], future: keyOf(d) > t });
+    }
+  }
+  const maxV = Math.max(1, ...bars.map(b => b.v));
+  const chart = `<div class="sum-chart">${bars.map(b => `<div class="sb${b.future ? ' fut' : ''}" title="${b.v} sf"><i style="height:${b.v ? Math.max(4, b.v / maxV * 100) : 0}%"></i><span>${b.l}</span></div>`).join('')}</div>`;
+  // Ülkeler
+  const cc = {}; const unknown = [];
+  for (const b of st.books) { const c = bookCountry(b); if (c) cc[c] = (cc[c] || 0) + 1; else { unknown.push(b); if (b.author) autoCountry(b); } }
+  const ccs = Object.entries(cc).sort((a, b) => b[1] - a[1]);
+  const maxC = Math.max(1, ...ccs.map(x => x[1]));
+  const countries = st.books.length ? `<div class="card">
+    <div class="goal-head" style="margin-bottom:10px">${icon('globe', 24, 1.6)}<h3>Yazarların ülkeleri</h3><span class="mute small">${st.books.length} kitap</span></div>
+    ${ccs.map(([c, n]) => `<div class="crow"><span class="cf">${flag(c)}</span><span class="cn">${esc(c)}</span><div class="bar"><i style="width:${n / maxC * 100}%"></i></div><b>${n}</b></div>`).join('')}
+    ${unknown.length ? `<div class="mute small" style="margin-top:10px">Ülkesi belli olmayan: ${unknown.map(b => `<button class="linkbtn small" data-act="setCountry" data-id="${b.id}">${esc(b.title)}</button>`).join(', ')}</div>` : ''}
+  </div>` : '';
+  const tb = st.topBook && S.books[st.topBook[0]];
+  const highlights = [];
+  if (st.streak) highlights.push(['🔥', 'En uzun seri', `${st.streak} gün`]);
+  if (st.bestDay && st.bestDay[1]) highlights.push(['⭐', 'En çok okuduğun gün', `${fmtDate(st.bestDay[0], true)} · ${st.bestDay[1]} sf`]);
+  if (tb && st.topBook[1]) highlights.push(['📖', 'En çok okuduğun kitap', `${tb.title} · ${st.topBook[1]} sf`]);
+  if (st.topAuthor && st.topAuthor[1]) highlights.push(['✍️', 'En çok okuduğun yazar', `${st.topAuthor[0]} · ${st.topAuthor[1]} sf`]);
+  if (st.speed) highlights.push(['⏱️', 'Okuma hızın', `saatte ~${Math.round(st.speed)} sayfa`]);
+  if (st.readDays) highlights.push(['📅', 'Okuduğun günlerde ortalama', `${Math.round(st.pages / st.readDays)} sayfa`]);
+  const empty = !st.es.length && !st.finished.length;
+  return `
+  <div class="page-title"><h1>Okuma özeti</h1></div>
+  <div class="seg" style="margin-bottom:16px">${types.map(([v, l]) => `<button data-act="sumType" data-type="${v}" class="${ui.sumType === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+  <div class="cal-nav">
+    <button data-act="sumPrev" aria-label="Önceki">${icon('left', 26)}</button>
+    <h2>${P_.label}</h2>
+    <button data-act="sumNext" aria-label="Sonraki" ${future ? 'disabled style="opacity:.3"' : ''}>${icon('right', 26)}</button>
+  </div>
+  ${empty ? `<div class="card empty-big">Bu dönemde kayıt yok.</div>` : `
+  <div class="stack">
+    <div class="card">
+      <div class="totals" style="margin-top:0">
+        <div><b>${fmt(st.pages)}</b><span>sayfa</span></div>
+        <div><b>${st.minutes >= 60 ? fmt(Math.round(st.minutes / 6) / 10) : st.minutes}</b><span>${st.minutes >= 60 ? 'saat' : 'dakika'}</span></div>
+        <div><b>${st.readDays}</b><span>okuma günü</span></div>
+        <div><b>${st.finished.length}</b><span>kitap bitti</span></div>
+      </div>
+      <div style="text-align:center;margin-top:12px" class="mute small">Günde ortalama ${fmt(Math.round(st.avg * 10) / 10)} sayfa${st.elapsed ? ` · ${st.elapsed} günün ${st.readDays}’inde okudun` : ''}</div>
+      <div style="text-align:center">${cmp}</div>
+      ${chart}
+    </div>
+    ${st.finished.length ? `<div class="card"><div class="goal-head" style="margin-bottom:12px">${icon('check', 24)}<h3>Bitirdiğin kitaplar</h3></div>
+      <div class="finished-row">${st.finished.map(b => `<button data-act="book" data-id="${b.id}" title="${esc(b.title)}">${cover(b)}</button>`).join('')}</div></div>` : ''}
+    ${highlights.length ? `<div class="grid2">${highlights.map(([e, l, v]) => `<div class="card hl"><span class="he">${e}</span><div><div class="mute small">${l}</div><b>${esc(v)}</b></div></div>`).join('')}</div>` : ''}
+    ${countries}
+    ${st.quotes.length ? `<div class="card"><div class="goal-head" style="margin-bottom:6px">${icon('note', 22)}<h3>Altını çizdiklerin</h3></div>${st.quotes.map(e => `<div class="quote" style="margin-top:12px">“${esc(e.quote)}”</div><div class="mute small" style="margin:4px 0 0 15px">— ${esc(bookOf(e).title)}</div>`).join('')}</div>` : ''}
+  </div>`}
+  `;
+}
+
+/* ============ Okuma planı ============ */
+function readingPlan() {
+  const t = todayKey();
+  const recent = sumPages(S.entries.filter(e => e.date > addDays(t, -30) && e.date <= t)) / 30;
+  const goal = S.profile.dailyGoal || 40;
+  const perDay = recent >= 5 ? Math.round(recent) : Math.max(10, Math.round(goal * 0.75));
+  const reading = booksArr().filter(b => b.status === 'reading').sort((a, b) => lastActivity(b) - lastActivity(a));
+  const want = booksArr().filter(b => b.status === 'want').sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0));
+  let cur = t; const items = [];
+  for (const b of [...reading, ...want]) {
+    const left = b.status === 'reading' ? Math.max(0, (b.pages || 0) - (b.currentPage || 0)) : (b.pages || 250);
+    if (!left) continue;
+    const days = Math.max(1, Math.ceil(left / perDay));
+    items.push({ b, start: cur, end: addDays(cur, days - 1), days, waiting: b.addedAt ? diffDays(keyOf(new Date(b.addedAt)), t) : 0 });
+    cur = addDays(cur, days);
+  }
+  return { perDay, items, recentBased: recent >= 5 };
+}
+function rangeTxt(a, b) {
+  const A = parseKey(a), B = parseKey(b);
+  if (a === b) return `${A.getDate()} ${SHORT[A.getMonth()]}`;
+  if (A.getMonth() === B.getMonth() && A.getFullYear() === B.getFullYear()) return `${A.getDate()}–${B.getDate()} ${SHORT[A.getMonth()]}`;
+  return `${A.getDate()} ${SHORT[A.getMonth()]} – ${B.getDate()} ${SHORT[B.getMonth()]}${A.getFullYear() !== B.getFullYear() ? ' ' + B.getFullYear() : ''}`;
+}
+function planCard() {
+  const pl = readingPlan();
+  if (!pl.items.length) return '';
+  const firstWant = pl.items.find(x => x.b.status === 'want');
+  const oldCount = pl.items.filter(x => x.b.status === 'want' && x.waiting >= 60).length;
+  return `<div class="card" style="margin-bottom:18px">
+    <div class="goal-head" style="margin-bottom:4px">${icon('calendar', 24, 1.6)}<h3>Okuma planın</h3></div>
+    <div class="mute small" style="margin-bottom:10px">${pl.recentBased ? `Son 30 gündeki temponla (günde ~${pl.perDay} sayfa)` : `Günde ~${pl.perDay} sayfa okursan`}${oldCount ? ` · <span style="color:var(--warn)">${oldCount} kitap 2 aydan uzun süredir bekliyor</span>` : ''}</div>
+    ${pl.items.slice(0, 8).map(x => `<div class="entry">
+      <button data-act="book" data-id="${x.b.id}">${cover(x.b)}</button>
+      <div class="body"><div class="t">${esc(x.b.title)}${x.b.status === 'reading' ? '<span class="tag">okuyorsun</span>' : ''}</div>
+        <div class="m">${rangeTxt(x.start, x.end)} · ${x.days} gün${x.b.status === 'want' && !x.b.pages ? ' · sayfa sayısı yok, 250 varsaydım' : ''}${x.b.status === 'want' && x.waiting >= 60 ? ` · <span style="color:var(--warn)">${Math.floor(x.waiting / 30)} aydır listede</span>` : ''}</div></div>
+    </div>`).join('')}
+    ${firstWant ? `<div class="panel-foot" style="margin-top:14px"><button class="btn grow" data-act="planStart" data-id="${firstWant.b.id}">${icon('bookOpen', 20)}“${esc(firstWant.b.title)}” ile başla</button></div>` : ''}
+  </div>`;
+}
+
+/* ============ Bildirimler (Android) ============ */
+function notifSettings() {
+  const n = S.profile.notif;
+  let allowed = true; try { allowed = AB.notifAllowed(); } catch (e) {}
+  const row = (k, t, h) => `<label class="set-row" style="cursor:pointer"><div><b>${t}</b><div class="mute small">${h}</div></div><input type="checkbox" class="sw" data-notif="${k}" ${n[k] ? 'checked' : ''}></label>`;
+  return `<div class="card">
+    <div class="goal-head" style="margin-bottom:6px">${icon('bell', 24, 1.6)}<h3>Bildirimler</h3><button class="btn sm ghost" data-act="testNotif">Deneme</button></div>
+    ${!allowed ? `<div class="banner" style="margin:8px 0">Bildirim izni kapalı.<button class="btn sm" data-act="askNotif">İzin ver</button></div>` : ''}
+    <div class="set-row"><div><b>Hatırlatma saati</b><div class="mute small">Okumadığın günlerde bu saatte haber verir.</div></div><input class="input" type="time" data-notif="time" value="${n.time}"></div>
+    ${row('daily', 'Günlük hatırlatma', 'O gün henüz okumadıysan “Bugün henüz okumadın”.')}
+    ${row('streak', 'Seri uyarısı', 'Serin varsa ve o gün okumadıysan serin bitmeden haber verir.')}
+    <label class="set-row" style="cursor:pointer"><div><b>Ara verme uyarısı</b><div class="mute small"><input class="input" style="width:64px;height:34px;display:inline-block;padding:0 6px" type="number" min="1" max="30" data-notif="inactivityDays" value="${n.inactivityDays}"> gün okumayınca “… gündür kitap okumuyorsun”.</div></div><input type="checkbox" class="sw" data-notif="inactivity" ${n.inactivity ? 'checked' : ''}></label>
+    ${row('goal', 'Hedef tebrikleri', 'Günlük hedefi tamamlayınca, kitap bitince, yıllık hedefin yarısında.')}
+    ${row('want', 'Okunacaklar hatırlatması', 'Listede 2 aydan uzun bekleyen kitap varsa ayda bir okuma planı önerir.')}
+    ${row('summary', 'Ay ve yıl özetleri', 'Her ayın 1’inde geçen ayın, yılbaşında geçen yılın özeti.')}
+  </div>`;
+}
+window.onNotifPermission = ok => { toast(ok ? 'Bildirimler açık' : 'Bildirim izni verilmedi. Tablet ayarlarından açabilirsin.'); render(); };
+function ensureNotifPermission(force) {
+  if (!AB || !AB.requestNotif) return;
+  let allowed = true; try { allowed = AB.notifAllowed(); } catch (e) {}
+  if (!allowed || force) { try { AB.requestNotif(); } catch (e) {} }
+}
+function pushReminders() {
+  if (!AB || !AB.setReminderData) return;
+  const n = S.profile.notif, map = entriesByDate();
+  const readKeys = Object.keys(map).filter(k => countsAsRead(map[k])).sort();
+  const months = {}, years = {}, yearBooks = {};
+  for (const e of S.entries) { const m = e.date.slice(0, 7), y = e.date.slice(0, 4); months[m] = (months[m] || 0) + (e.pages || 0); years[y] = (years[y] || 0) + (e.pages || 0); }
+  for (const b of booksArr()) if (b.status === 'done' && b.finishedAt) { const y = b.finishedAt.slice(0, 4); yearBooks[y] = (yearBooks[y] || 0) + 1; }
+  const [hh, mm] = (n.time || '21:00').split(':').map(Number);
+  const data = {
+    any: !!(n.daily || n.streak || n.inactivity || n.want || n.summary), daily: !!n.daily, streakWarn: !!n.streak, inactivity: !!n.inactivity,
+    want: !!n.want, summary: !!n.summary, hour: hh, minute: mm, inactivityDays: n.inactivityDays || 3, dailyGoal: S.profile.dailyGoal || 40,
+    lastRead: readKeys[readKeys.length - 1] || '', streakDays: streak(map), months, years, yearBooks,
+    wantAdded: booksArr().filter(b => b.status === 'want').map(b => keyOf(new Date(b.addedAt || Date.now()))),
+  };
+  try { AB.setReminderData(JSON.stringify(data)); } catch (e) {}
+}
+window.onAndroidOpen = target => {
+  closeSheet();
+  const d = new Date();
+  if (target === 'summary-month') { ui.view = 'summary'; ui.sumType = 'month'; ui.sumAnchor = new Date(d.getFullYear(), d.getMonth() - 1, 1); }
+  else if (target === 'summary-year') { ui.view = 'summary'; ui.sumType = 'year'; ui.sumAnchor = new Date(d.getFullYear() - 1, 0, 1); }
+  else if (target === 'plan') { ui.view = 'books'; ui.booksTab = 'want'; }
+  else ui.view = 'home';
+  render(); window.scrollTo(0, 0);
+  if (target === 'log' && booksArr().some(b => b.status === 'reading')) setTimeout(() => openLog({}), 150);
+};
+
 /* ============ Olaylar ============ */
 const actions = {
   nav: el => { ui.view = el.dataset.view; closeSheet(); render(); window.scrollTo(0, 0); },
@@ -1361,6 +1694,14 @@ const actions = {
   notesBook: el => { ui.notesBook = el.dataset.id; render(); },
   setPref: el => { S.profile[el.dataset.k] = el.dataset.v; save(); render(); },
   exportData: () => exportData(),
+  askNotif: () => { S.profile.notifAsked = true; save(); ensureNotifPermission(true); render(); },
+  dismissNotif: () => { S.profile.notifAsked = true; save(); render(); },
+  testNotif: () => { ensureNotifPermission(); try { AB.testNotify(); toast('Deneme bildirimi gönderildi'); } catch (e) { toast('Bildirim gönderilemedi'); } },
+  sumType: el => { ui.sumType = el.dataset.type; ui.sumAnchor = periodOf(ui.sumType, ui.sumAnchor).start; render(); },
+  sumPrev: () => { ui.sumAnchor = periodOf(ui.sumType, ui.sumAnchor).prev; render(); },
+  sumNext: () => { ui.sumAnchor = periodOf(ui.sumType, ui.sumAnchor).next; render(); },
+  setCountry: el => openBookForm({ bookId: el.dataset.id }),
+  planStart: el => startBook(el.dataset.id),
   wipe: () => wipe(),
 };
 document.addEventListener('click', e => {
@@ -1372,6 +1713,16 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset.actChange === 'importData' && el.files && el.files[0]) { importData(el.files[0]); el.value = ''; return; }
+  if (el.dataset.notif) {
+    const k = el.dataset.notif, n = S.profile.notif;
+    if (el.type === 'checkbox') {
+      n[k] = el.checked;
+      if (el.checked) ensureNotifPermission();
+    } else if (k === 'time') { if (/^\d{2}:\d{2}$/.test(el.value)) n.time = el.value; }
+    else if (k === 'inactivityDays') { const v = num(el.value); if (v >= 1 && v <= 30) n.inactivityDays = v; }
+    save(); render(); toast('Kaydedildi');
+    return;
+  }
   if (el.dataset.pref) {
     const k = el.dataset.pref;
     if (k === 'name') S.profile.name = el.value.trim();
@@ -1389,6 +1740,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && to
 /* ============ Başlat ============ */
 render();
 if (!S.profile.onboarded) onboarding();
+setTimeout(pushReminders, 800);
 function handleBack() {
   if ($('#confirm').classList.contains('open')) { const bd = $('#confirm .backdrop'); if (bd) bd.click(); return true; }
   if ($('#sheet').classList.contains('open')) { if (S.profile.onboarded) closeSheet(); return true; }
