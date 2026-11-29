@@ -1,4 +1,4 @@
-package com.example.okumagunlugum // ← BU SATIRI SİL, kendi projendeki "package ..." satırı kalsın
+package com.example.okumagunlugum
 
 import android.content.Intent
 import android.net.Uri
@@ -16,12 +16,19 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.Charset
+import java.util.concurrent.Executors
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var web: WebView
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingBackup: String? = null
+    private val pool = Executors.newFixedThreadPool(6)
 
     // Kapak fotoğrafı ve yedek dosyası seçmek için
     private val pickFile = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -107,7 +114,48 @@ class MainActivity : ComponentActivity() {
         web.loadUrl("file:///android_asset/index.html")
     }
 
+    // Kitapçı sayfasını indirir (Kitapyurdu, BKM, D&R, İdefix). Ayıklama app.js'te yapılır.
+    private fun download(url: String): Triple<Boolean, String, String> {
+        try {
+            val u = URL(url)
+            if (u.protocol != "https") return Triple(false, url, "")
+            val c = u.openConnection() as HttpURLConnection
+            c.instanceFollowRedirects = true
+            c.connectTimeout = 10000
+            c.readTimeout = 15000
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36")
+            c.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            c.setRequestProperty("Accept-Language", "tr-TR,tr;q=0.9,en;q=0.5")
+            val code = c.responseCode
+            val stream = (if (code in 200..299) c.inputStream else c.errorStream) ?: return Triple(false, url, "")
+            val out = ByteArrayOutputStream()
+            stream.use { s ->
+                val buf = ByteArray(16384)
+                while (out.size() < 3_000_000) {
+                    val n = s.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                }
+            }
+            val cs = Regex("charset=([^;\\s]+)", RegexOption.IGNORE_CASE).find(c.contentType ?: "")?.groupValues?.get(1)
+            val charset = try { if (cs != null) Charset.forName(cs.trim('"')) else Charsets.UTF_8 } catch (_: Exception) { Charsets.UTF_8 }
+            return Triple(code in 200..299, c.url.toString(), String(out.toByteArray(), charset))
+        } catch (e: Exception) {
+            return Triple(false, url, "")
+        }
+    }
+
     inner class Bridge {
+        @JavascriptInterface
+        fun httpGet(id: String, url: String) {
+            pool.execute {
+                val (ok, finalUrl, body) = download(url)
+                val js = "window.__httpDone && window.__httpDone(${JSONObject.quote(id)}, $ok, ${JSONObject.quote(finalUrl)}, ${JSONObject.quote(body)})"
+                runOnUiThread { web.evaluateJavascript(js, null) }
+            }
+        }
+
+
         @JavascriptInterface
         fun saveBackup(name: String, data: String) {
             runOnUiThread {

@@ -808,8 +808,123 @@ async function searchBooks(q) {
   searchCache.set(ck, out);
   return out;
 }
+/* ---------- Türk kitapçıları (yalnızca Android uygulamasında) ---------- */
+// Kotlin tarafı sayfayı indirir (tarayıcı engeli yok), ayıklamayı burada yaparız.
+const httpWaiting = {};
+window.__httpDone = (id, ok, finalUrl, body) => {
+  const res = httpWaiting[id]; if (!res) return;
+  delete httpWaiting[id];
+  res(ok ? { url: finalUrl, html: body } : null);
+};
+const canStores = () => !!(AB && AB.httpGet);
+function nativeGet(url) {
+  return new Promise(res => {
+    if (!canStores()) return res(null);
+    const id = uid();
+    httpWaiting[id] = res;
+    setTimeout(() => { if (httpWaiting[id]) { delete httpWaiting[id]; res(null); } }, 20000);
+    try { AB.httpGet(id, url); } catch (e) { delete httpWaiting[id]; res(null); }
+  });
+}
+const enc = encodeURIComponent;
+const STORES = [
+  { name: 'Kitapyurdu', host: 'kitapyurdu.com', search: q => `https://www.kitapyurdu.com/index.php?route=product/search&filter_name=${enc(q)}`, product: /\/kitap\/[^/]+\/\d+\.html/ },
+  { name: 'BKM Kitap', host: 'bkmkitap.com', search: q => `https://www.bkmkitap.com/arama?q=${enc(q)}` },
+  { name: 'D&R', host: 'dr.com.tr', search: q => `https://www.dr.com.tr/search?q=${enc(q)}` },
+  { name: 'İdefix', host: 'idefix.com', search: q => `https://www.idefix.com/search?q=${enc(q)}` },
+];
+const BAD_PATH = /(arama|search|kategori|category|yazar|author|yayinevi|publisher|sepet|cart|login|giris|uye|hesap|kampanya|blog|yardim|iletisim|marka|brand)/i;
+const parseHTML = html => new DOMParser().parseFromString(html, 'text/html');
+const tokensMatch = (qt, text) => {
+  const ws = norm(text).split(' ');
+  const hit = qt.filter(t => ws.some(w => w.startsWith(t))).length;
+  return hit >= Math.max(1, qt.length - 1) && hit > 0;
+};
+function absUrl(href, base) { try { return new URL(href, base).href; } catch (e) { return ''; } }
+
+function productLinks(store, page, qt) {
+  const doc = parseHTML(page.html);
+  const seen = new Set(), out = [];
+  for (const a of doc.querySelectorAll('a[href]')) {
+    const url = absUrl(a.getAttribute('href'), page.url);
+    if (!url.startsWith('https://') || !new URL(url).hostname.endsWith(store.host)) continue;
+    const u = new URL(url);
+    if (u.pathname.length < 8 || BAD_PATH.test(u.pathname)) continue;
+    if (store.product && !store.product.test(u.pathname)) continue;
+    const img = a.querySelector('img');
+    const text = [a.textContent, a.getAttribute('title'), img && img.getAttribute('alt'), decodeURIComponent(u.pathname).replace(/[-_/]/g, ' ')].filter(Boolean).join(' ');
+    if (!tokensMatch(qt, text)) continue;
+    const key = u.origin + u.pathname;
+    if (seen.has(key)) continue;
+    seen.add(key); out.push(url);
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+function ldObjects(doc) {
+  const out = [];
+  const walk = o => {
+    if (!o || typeof o !== 'object') return;
+    if (Array.isArray(o)) return o.forEach(walk);
+    const t = [].concat(o['@type'] || []).join(' ');
+    if (/Book|Product/i.test(t)) out.push(o);
+    if (o['@graph']) walk(o['@graph']);
+    if (o.workExample) walk(o.workExample);
+  };
+  for (const sc of doc.querySelectorAll('script[type="application/ld+json"]')) { try { walk(JSON.parse(sc.textContent)); } catch (e) {} }
+  return out;
+}
+const nameOf = v => !v ? '' : typeof v === 'string' ? v : Array.isArray(v) ? v.map(nameOf).filter(Boolean).join(', ') : (v.name || '');
+const imgOf = v => !v ? '' : typeof v === 'string' ? v : Array.isArray(v) ? imgOf(v[0]) : (v.url || v.contentUrl || '');
+const clean = s => String(s || '').replace(/\s+/g, ' ').trim();
+function parseProduct(store, page) {
+  const doc = parseHTML(page.html);
+  const meta = n => { const m = doc.querySelector(`meta[property="${n}"],meta[name="${n}"]`); return m ? clean(m.getAttribute('content')) : ''; };
+  const ip = n => { const el = doc.querySelector(`[itemprop="${n}"]`); return el ? clean(el.getAttribute('content') || el.textContent) : ''; };
+  const ld = ldObjects(doc)[0] || {};
+  const text = clean(doc.body ? doc.body.textContent : '');
+  let title = clean(nameOf(ld.name)) || ip('name') || (doc.querySelector('h1') ? clean(doc.querySelector('h1').textContent) : '') || meta('og:title');
+  title = title.replace(/\s*[|–-]\s*(kitapyurdu|bkm ?kitap|d&r|idefix|kitap).*$/i, '').trim();
+  let author = clean(nameOf(ld.author)) || ip('author');
+  if (!author) { const a = doc.querySelector('a[href*="/yazar/"],a[href*="yazar="],a[href*="/author/"]'); if (a) author = clean(a.textContent); }
+  let publisher = clean(nameOf(ld.publisher || (ld.brand && ld.brand.name ? ld.brand : ld.brand))) || ip('publisher');
+  if (!publisher) { const a = doc.querySelector('a[href*="yayinevi"],a[href*="/publisher/"],a[href*="/yayinci/"]'); if (a) publisher = clean(a.textContent); }
+  let pages = num(ld.numberOfPages) || num(ip('numberOfPages'));
+  if (!pages) { const m = text.match(/Sayfa\s*Say[ıi]s[ıi]\s*:?\s*(\d{2,4})/i); if (m) pages = num(m[1]); }
+  let year = '';
+  const ym = text.match(/(?:Yay[ıi]n|Bas[ıi]m)\s*(?:Tarihi|Y[ıi]l[ıi])\s*:?\s*(?:\d{1,2}\.\d{1,2}\.)?(\d{4})/i); if (ym) year = ym[1];
+  const cover = absUrl(imgOf(ld.image) || meta('og:image') || ip('image'), page.url);
+  if (!title || title.length > 160) return null;
+  return { title, author: author.slice(0, 80), publisher: publisher.slice(0, 60), pages, year, cover, lang: 'tr', source: store.name, url: page.url };
+}
+const storeCache = new Map();
+async function searchStores(q, onStatus) {
+  if (!canStores()) return [];
+  const ck = norm(q);
+  if (storeCache.has(ck)) return storeCache.get(ck);
+  const qt = ck.split(' ').filter(Boolean);
+  const status = {};
+  const per = await Promise.all(STORES.map(async st => {
+    const page = await nativeGet(st.search(q));
+    if (!page) { status[st.name] = 'bağlanamadı'; onStatus && onStatus({ ...status }); return []; }
+    const links = productLinks(st, page, qt);
+    const items = (await Promise.all(links.map(l => nativeGet(l)))).map(p => p && parseProduct(st, p)).filter(Boolean)
+      .filter(r => tokensMatch(qt, r.title + ' ' + r.author));
+    status[st.name] = `${items.length}${links.length && !items.length ? ` (${links.length} bağlantı)` : ''}`;
+    onStatus && onStatus({ ...status });
+    return items;
+  }));
+  // Mağazaları sırayla karıştır: her birinden ilk sonuç önce gelsin
+  const out = [];
+  for (let i = 0; i < 4; i++) per.forEach(list => { if (list[i]) out.push(list[i]); });
+  storeCache.set(ck, out);
+  return out;
+}
+const dupKey = r => norm(r.title) + '|' + norm(latinize(r.author.split(',')[0])) + '|' + norm(r.publisher);
+
 function openAddBook() {
-  let results = [], q = '', state = 'idle';
+  let gRes = [], sRes = [], q = '', state = 'idle', gDone = false, sDone = false, gErr = false, storeStatus = {};
+  let results = [];
   const panel = openSheet('');
   panel.innerHTML = `${head('Kitap ekle')}
     <div class="search-box">${icon('search')}<input class="input" name="q" type="search" placeholder="Kitap adı ya da yazar…" autocomplete="off" enterkeyhint="search"></div>
@@ -817,25 +932,43 @@ function openAddBook() {
     <div class="panel-foot"><button class="btn ghost grow" data-manual>${icon('pencil', 20)}Elle ekle</button></div>`;
   const box = $('.results', panel);
   const input = $('[name=q]', panel);
+  const merge = () => {
+    const seen = new Set();
+    results = [];
+    for (const r of [...sRes, ...gRes]) { const k = dupKey(r); if (seen.has(k)) continue; seen.add(k); results.push(r); }
+  };
+  const statusLine = () => {
+    if (!canStores() || state === 'idle') return '';
+    const parts = STORES.map(st => `${st.name}: ${storeStatus[st.name] != null ? storeStatus[st.name] : '…'}`);
+    return `<div class="faint small" style="text-align:center;padding:10px 0 2px">${esc(parts.join(' · '))}</div>`;
+  };
   const drawResults = () => {
-    if (state === 'loading') box.innerHTML = `<div class="search-state"><div class="spinner"></div>Aranıyor…</div>`;
-    else if (state === 'error') box.innerHTML = `<div class="search-state">Arama şu an yapılamadı. Birkaç saniye bekleyip tekrar dene ya da kitabı elle ekle.</div>`;
-    else if (state === 'done' && !results.length) box.innerHTML = `<div class="search-state">Sonuç bulunamadı. Farklı yaz ya da elle ekle.</div>`;
-    else if (state === 'idle') box.innerHTML = `<div class="search-state">Kitabın adını yaz, kapağı ve sayfa sayısıyla birlikte gelsin.</div>`;
-    else box.innerHTML = results.map((r, i) => `<button class="result" data-r="${i}">${cover(r)}<div><div class="t">${esc(r.title)}</div><div class="m">${esc([r.author, r.publisher, r.year, r.pages ? r.pages + ' sf' : ''].filter(Boolean).join(' · '))}</div></div></button>`).join('');
+    merge();
+    const busy = !gDone || (canStores() && !sDone);
+    let html;
+    if (state === 'idle') html = `<div class="search-state">Kitabın adını yaz, kapağı ve sayfa sayısıyla birlikte gelsin.</div>`;
+    else if (!results.length && busy) html = `<div class="search-state"><div class="spinner"></div>Aranıyor…</div>`;
+    else if (!results.length && gErr && !sRes.length) html = `<div class="search-state">Arama şu an yapılamadı. Birkaç saniye bekleyip tekrar dene ya da kitabı elle ekle.</div>`;
+    else if (!results.length) html = `<div class="search-state">Sonuç bulunamadı. Farklı yaz ya da elle ekle.</div>`;
+    else html = results.map((r, i) => `<button class="result" data-r="${i}">${cover(r)}<div><div class="t">${esc(r.title)}</div><div class="m">${esc([r.author, r.publisher, r.year, r.pages ? r.pages + ' sf' : ''].filter(Boolean).join(' · '))}</div>${r.source ? `<div class="faint small">${esc(r.source)}</div>` : ''}</div></button>`).join('')
+      + (busy ? `<div class="search-state" style="padding:12px"><div class="spinner" style="width:20px;height:20px"></div>Kitapçılarda aranıyor…</div>` : '');
+    box.innerHTML = html + statusLine();
   };
   drawResults();
   let deb;
   input.addEventListener('input', () => {
     q = input.value.trim();
     clearTimeout(deb);
-    if (q.length < 2) { state = 'idle'; results = []; drawResults(); return; }
-    deb = setTimeout(async () => {
+    if (q.length < 2) { state = 'idle'; gRes = []; sRes = []; drawResults(); return; }
+    deb = setTimeout(() => {
       const my = ++searchSeq;
-      state = 'loading'; drawResults();
-      try { const r = await searchBooks(q); if (my !== searchSeq) return; results = r; state = 'done'; }
-      catch (e) { if (my !== searchSeq) return; state = 'error'; }
+      state = 'loading'; gRes = []; sRes = []; gDone = false; sDone = !canStores(); gErr = false; storeStatus = {};
       drawResults();
+      searchBooks(q).then(r => { if (my === searchSeq) gRes = r; }).catch(() => { if (my === searchSeq) gErr = true; })
+        .finally(() => { if (my !== searchSeq) return; gDone = true; drawResults(); });
+      if (canStores()) searchStores(q, st => { if (my === searchSeq) { storeStatus = st; drawResults(); } })
+        .then(r => { if (my === searchSeq) sRes = r; }).catch(() => {})
+        .finally(() => { if (my !== searchSeq) return; sDone = true; drawResults(); });
     }, 650);
   });
   input.addEventListener('keydown', e => { if (e.key === 'Enter') input.blur(); });
