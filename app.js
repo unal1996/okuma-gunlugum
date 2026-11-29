@@ -77,6 +77,7 @@ const icon = (n, s = 22, w = 1.8) => `<svg class="i" width="${s}" height="${s}" 
 const Cap = window.Capacitor;
 const isNative = !!(Cap && Cap.isNativePlatform && Cap.isNativePlatform());
 const plugins = {};
+const AB = window.OkumaAndroid || null; // Android Studio sürümündeki köprü
 const plug = n => plugins[n] || (plugins[n] = Cap && Cap.registerPlugin ? Cap.registerPlugin(n) : (Cap && Cap.Plugins && Cap.Plugins[n]));
 
 /* ============ Veri ============ */
@@ -1051,6 +1052,10 @@ function openTimer() {
 async function exportData() {
   const data = JSON.stringify({ app: 'okuma-gunlugum', exportedAt: new Date().toISOString(), ...S }, null, 1);
   const name = `okuma-gunlugum-yedek-${todayKey()}.json`;
+  if (AB) {
+    try { AB.saveBackup(name, data); } catch (e) { toast('Yedek oluşturulamadı'); }
+    return; // sonuç window.onAndroidBackupSaved ile gelir
+  }
   if (isNative) {
     try {
       const r = await plug('Filesystem').writeFile({ path: name, data, directory: 'CACHE', encoding: 'utf8' });
@@ -1170,15 +1175,22 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && to
 /* ============ Başlat ============ */
 render();
 if (!S.profile.onboarded) onboarding();
-if (isNative) {
-  try {
-    plug('App').addListener('backButton', () => {
-      if ($('#confirm').classList.contains('open')) { const bd = $('#confirm .backdrop'); if (bd) bd.click(); return; }
-      if ($('#sheet').classList.contains('open')) { if (S.profile.onboarded) closeSheet(); return; }
-      if (ui.view !== 'home') { ui.view = 'home'; render(); window.scrollTo(0, 0); return; }
-      plug('App').exitApp();
-    });
-  } catch (e) {}
+function handleBack() {
+  if ($('#confirm').classList.contains('open')) { const bd = $('#confirm .backdrop'); if (bd) bd.click(); return true; }
+  if ($('#sheet').classList.contains('open')) { if (S.profile.onboarded) closeSheet(); return true; }
+  if (ui.view !== 'home') { ui.view = 'home'; render(); window.scrollTo(0, 0); return true; }
+  return false;
+}
+window.onAndroidBack = handleBack;
+window.onAndroidBackupSaved = ok => {
+  if (!ok) return;
+  S.profile.lastBackup = todayKey();
+  save(); render(); toast('Yedek kaydedildi');
+};
+if (AB) {
+  // Android Studio sürümü: geri tuşu ve yedek Kotlin tarafında
+} else if (isNative) {
+  try { plug('App').addListener('backButton', () => { if (!handleBack()) plug('App').exitApp(); }); } catch (e) {}
 } else if ('serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }

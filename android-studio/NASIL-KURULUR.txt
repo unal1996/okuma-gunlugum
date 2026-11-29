@@ -1,0 +1,14 @@
+OKUMA GÜNLÜĞÜM — ANDROID STUDIO KURULUMU
+
+1) Android Studio > New Project > "Empty Activity" (ya da "Empty Views Activity")
+   Name: Okuma Gunlugum   Language: Kotlin   Minimum SDK: API 24
+2) Sol tarafta app > src > main klasörüne sağ tıkla > New > Folder > Assets Folder > Finish
+3) Bu zip'teki "assets" klasörünün İÇİNDEKİ her şeyi (index.html, styles.css, app.js,
+   manifest.webmanifest, icons) Android Studio'daki assets klasörüne sürükle.
+4) app > src > main > AndroidManifest.xml dosyasını aç, <application satırının ÜSTÜNE şunu ekle:
+       <uses-permission android:name="android.permission.INTERNET" />
+5) MainActivity.kt dosyasını aç. En üstteki "package ..." satırı HARİÇ her şeyi sil,
+   yerine bu zip'teki MainActivity.kt içeriğini yapıştır (onun package satırını yapıştırma).
+6) Yeşil ▶ butonuna bas.
+
+İsteğe bağlı — simge: app klasörüne sağ tıkla > New > Image Asset > Path: zip'teki logo.png
