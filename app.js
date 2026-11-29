@@ -293,6 +293,7 @@ function viewHome() {
   <header class="top">
     <div><div class="hello">${greet}</div><h1>${esc(p.name || 'Okur')}</h1></div>
     <div class="top-actions">${timerChip()}
+      <button class="btn" data-act="addBook">${icon('plus', 20)}Kitap ekle</button>
       <button class="round" data-act="nav" data-view="calendar" aria-label="Takvim">${icon('calendar')}</button>
       <button class="round" data-act="nav" data-view="settings" aria-label="Ayarlar">${icon('gear')}</button>
     </div>
@@ -328,7 +329,7 @@ function viewHome() {
       ${pace}
     </div>
   </div>
-  <div class="section-label"><span>Şu an okuyorum</span><button data-act="addBook">+ Kitap ekle</button></div>
+  <div class="section-label"><span>Şu an okuyorum</span></div>
   ${readingHTML}
   ${recent.length ? `<div class="section-label"><span>Son kayıtlar</span><button data-act="nav" data-view="calendar">Takvim</button></div>
   <div class="card">${recent.map(e => entryRow(e, true)).join('')}</div>` : ''}
@@ -832,6 +833,7 @@ const STORES = [
   { name: 'BKM Kitap', host: 'bkmkitap.com', search: q => `https://www.bkmkitap.com/arama?q=${enc(q)}` },
   { name: 'D&R', host: 'dr.com.tr', search: q => `https://www.dr.com.tr/search?q=${enc(q)}` },
   { name: 'İdefix', host: 'idefix.com', search: q => `https://www.idefix.com/search?q=${enc(q)}` },
+  { name: 'Can Yayınları', host: 'canyayinlari.com', search: q => `https://www.canyayinlari.com/arama?q=${enc(q)}` },
 ];
 const BAD_PATH = /(arama|search|kategori|category|yazar|author|yayinevi|publisher|sepet|cart|login|giris|uye|hesap|kampanya|blog|yardim|iletisim|marka|brand)/i;
 const parseHTML = html => new DOMParser().parseFromString(html, 'text/html');
@@ -857,7 +859,7 @@ function productLinks(store, page, qt) {
     const key = u.origin + u.pathname;
     if (seen.has(key)) continue;
     seen.add(key); out.push(url);
-    if (out.length >= 4) break;
+    if (out.length >= 6) break;
   }
   return out;
 }
@@ -894,10 +896,14 @@ function parseProduct(store, page) {
   let year = '';
   const ym = text.match(/(?:Yay[ıi]n|Bas[ıi]m)\s*(?:Tarihi|Y[ıi]l[ıi])\s*:?\s*(?:\d{1,2}\.\d{1,2}\.)?(\d{4})/i); if (ym) year = ym[1];
   const cover = absUrl(imgOf(ld.image) || meta('og:image') || ip('image'), page.url);
+  title = title.replace(/\s*\((?:ciltsiz|ciltli|karton kapak|sert kapak|cep boy|ciltli özel baskı|özel baskı)\)\s*/gi, ' ')
+    .replace(/\s*\/\s*[\w-]*\d[\w-]*\s*$/, '').replace(/\s+/g, ' ').trim();
   if (!title || title.length > 160) return null;
-  return { title, author: author.slice(0, 80), publisher: publisher.slice(0, 60), pages, year, cover, lang: 'tr', source: store.name, url: page.url };
+  const used = /2\.\s*el|sahaf/i.test(publisher + ' ' + title);
+  return { used, title, author: author.slice(0, 80), publisher: publisher.slice(0, 60), pages, year, cover, lang: 'tr', source: store.name, url: page.url };
 }
 const storeCache = new Map();
+const storeDiag = {};
 async function searchStores(q, onStatus) {
   if (!canStores()) return [];
   const ck = norm(q);
@@ -906,7 +912,13 @@ async function searchStores(q, onStatus) {
   const status = {};
   const per = await Promise.all(STORES.map(async st => {
     const page = await nativeGet(st.search(q));
-    if (!page) { status[st.name] = 'bağlanamadı'; onStatus && onStatus({ ...status }); return []; }
+    if (!page) { status[st.name] = 'bağlanamadı'; storeDiag[st.name] = 'Sayfa açılamadı: ' + st.search(q); onStatus && onStatus({ ...status }); return []; }
+    try {
+      const d = parseHTML(page.html);
+      const same = [...d.querySelectorAll('a[href]')].map(a => absUrl(a.getAttribute('href'), page.url)).filter(u => { try { return new URL(u).hostname.endsWith(st.host); } catch (e) { return false; } });
+      const paths = [...new Set(same.map(u => new URL(u).pathname))].filter(x => x.length > 8 && !BAD_PATH.test(x));
+      storeDiag[st.name] = `adres: ${page.url}\nboyut: ${Math.round(page.html.length / 1024)} KB · başlık: ${clean(d.title).slice(0, 60)}\nbağlantı: ${same.length} · json: ${/__NEXT_DATA__|__NUXT__|window\.__INITIAL/.test(page.html) ? 'var' : 'yok'}\nörnek: ${paths.slice(0, 6).join('  ')}`;
+    } catch (e) { storeDiag[st.name] = 'çözümlenemedi'; }
     const links = productLinks(st, page, qt);
     const items = (await Promise.all(links.map(l => nativeGet(l)))).map(p => p && parseProduct(st, p)).filter(Boolean)
       .filter(r => tokensMatch(qt, r.title + ' ' + r.author));
@@ -914,9 +926,10 @@ async function searchStores(q, onStatus) {
     onStatus && onStatus({ ...status });
     return items;
   }));
-  // Mağazaları sırayla karıştır: her birinden ilk sonuç önce gelsin
-  const out = [];
-  for (let i = 0; i < 4; i++) per.forEach(list => { if (list[i]) out.push(list[i]); });
+  // Mağazaları sırayla karıştır: her birinden ilk sonuç önce gelsin; ikinci el (sahaf) ilanları sona
+  let out = [];
+  for (let i = 0; i < 6; i++) per.forEach(list => { if (list[i]) out.push(list[i]); });
+  out = [...out.filter(r => !r.used), ...out.filter(r => r.used)];
   storeCache.set(ck, out);
   return out;
 }
@@ -924,7 +937,7 @@ const dupKey = r => norm(r.title) + '|' + norm(latinize(r.author.split(',')[0]))
 
 function openAddBook() {
   let gRes = [], sRes = [], q = '', state = 'idle', gDone = false, sDone = false, gErr = false, storeStatus = {};
-  let results = [];
+  let results = [], showDiag = false;
   const panel = openSheet('');
   panel.innerHTML = `${head('Kitap ekle')}
     <div class="search-box">${icon('search')}<input class="input" name="q" type="search" placeholder="Kitap adı ya da yazar…" autocomplete="off" enterkeyhint="search"></div>
@@ -940,7 +953,9 @@ function openAddBook() {
   const statusLine = () => {
     if (!canStores() || state === 'idle') return '';
     const parts = STORES.map(st => `${st.name}: ${storeStatus[st.name] != null ? storeStatus[st.name] : '…'}`);
-    return `<div class="faint small" style="text-align:center;padding:10px 0 2px">${esc(parts.join(' · '))}</div>`;
+    let h = `<div class="faint small" style="text-align:center;padding:10px 0 2px">${esc(parts.join(' · '))} · <button class="linkbtn small" data-diag>${showDiag ? 'Gizle' : 'Ayrıntılar'}</button></div>`;
+    if (showDiag) h += `<pre style="white-space:pre-wrap;word-break:break-all;font-size:11px;line-height:1.4;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;margin:6px 0 0;color:var(--mute)">${esc(STORES.map(st => `■ ${st.name}\n${storeDiag[st.name] || '…'}`).join('\n\n'))}</pre>`;
+    return h;
   };
   const drawResults = () => {
     merge();
@@ -976,6 +991,7 @@ function openAddBook() {
   panel.addEventListener('click', e => {
     const r = e.target.closest('[data-r]');
     if (r) { openBookForm({ prefill: results[num(r.dataset.r)] }); return; }
+    if (e.target.closest('[data-diag]')) { showDiag = !showDiag; drawResults(); return; }
     if (e.target.closest('[data-manual]')) openBookForm({ prefill: { title: q } });
   });
 }
