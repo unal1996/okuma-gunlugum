@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.content.ContentValues
+import android.provider.MediaStore
+import android.util.Base64
 import android.net.Uri
 import android.os.Bundle
 import android.webkit.JavascriptInterface
@@ -35,6 +38,18 @@ class MainActivity : ComponentActivity() {
     private val pool = Executors.newFixedThreadPool(6)
     private var pendingOpen: String? = null
     private var pendingProfile: String? = null
+    private var pendingPng: ByteArray? = null
+
+    // Paylaşım kartını kaydetmek için (eski Android sürümleri)
+    private val savePng = registerForActivityResult(ActivityResultContracts.CreateDocument("image/png")) { uri ->
+        val d = pendingPng
+        pendingPng = null
+        var ok = false
+        if (uri != null && d != null) {
+            try { contentResolver.openOutputStream(uri)?.use { it.write(d) }; ok = true } catch (_: Exception) {}
+        }
+        web.evaluateJavascript("window.__shareDone && window.__shareDone($ok, 'file')", null)
+    }
 
     // Bildirim izni (Android 13 ve üstü)
     private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -181,7 +196,78 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // Kapak resmini indirir (kart oluşturmak ve kapak rengini bulmak için)
+    private fun downloadBytes(url: String): Pair<ByteArray, String>? {
+        try {
+            val u = URL(url)
+            if (u.protocol != "https" && u.protocol != "http") return null
+            val c = u.openConnection() as HttpURLConnection
+            c.instanceFollowRedirects = true
+            c.connectTimeout = 10000
+            c.readTimeout = 15000
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36")
+            if (c.responseCode !in 200..299) return null
+            val out = ByteArrayOutputStream()
+            c.inputStream.use { s ->
+                val buf = ByteArray(16384)
+                while (out.size() < 4_000_000) {
+                    val n = s.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                }
+            }
+            val type = (c.contentType ?: "image/jpeg").substringBefore(";").trim().ifEmpty { "image/jpeg" }
+            return Pair(out.toByteArray(), type)
+        } catch (e: Exception) {
+            return null
+        }
+    }
+
     inner class Bridge {
+        @JavascriptInterface
+        fun fetchImage(id: String, url: String) {
+            pool.execute {
+                val r = downloadBytes(url)
+                val data = if (r != null) "data:${r.second};base64," + Base64.encodeToString(r.first, Base64.NO_WRAP) else ""
+                runOnUiThread { web.evaluateJavascript("window.__imgDone && window.__imgDone(${JSONObject.quote(id)}, ${JSONObject.quote(data)})", null) }
+            }
+        }
+
+        // Kartı galeriye (Resimler/Okuma Günlüğüm) kaydeder ve paylaşım menüsünü açar
+        @JavascriptInterface
+        fun shareImage(dataUrl: String, name: String) {
+            val bytes = try { Base64.decode(dataUrl.substringAfter(","), Base64.DEFAULT) } catch (e: Exception) { null }
+            runOnUiThread {
+                if (bytes == null) {
+                    web.evaluateJavascript("window.__shareDone && window.__shareDone(false)", null)
+                    return@runOnUiThread
+                }
+                if (Build.VERSION.SDK_INT >= 29) {
+                    try {
+                        val values = ContentValues().apply {
+                            put(MediaStore.Images.Media.DISPLAY_NAME, name)
+                            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Okuma Günlüğüm")
+                        }
+                        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                            ?: throw IllegalStateException("insert")
+                        contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        web.evaluateJavascript("window.__shareDone && window.__shareDone(true, 'gallery')", null)
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "image/png"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        startActivity(Intent.createChooser(send, "Paylaş"))
+                        return@runOnUiThread
+                    } catch (_: Exception) {}
+                }
+                pendingPng = bytes
+                savePng.launch(name)
+            }
+        }
+
+
         @JavascriptInterface
         fun setReminderData(json: String) { Reminders.save(applicationContext, json) }
 

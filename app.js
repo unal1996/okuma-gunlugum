@@ -138,7 +138,7 @@ let pushT;
 function save() {
   try { localStorage.setItem(LS, JSON.stringify(S)); }
   catch (e) { toast('Kaydedilemedi: depolama dolu olabilir. Ayarlar’dan yedek alıp bazı kapak fotoğraflarını kaldır.'); }
-  clearTimeout(pushT); pushT = setTimeout(pushReminders, 600);
+  clearTimeout(pushT); pushT = setTimeout(() => { pushReminders(); checkBadges(); }, 600);
   if (!persistAsked && navigator.storage && navigator.storage.persist) {
     persistAsked = true;
     navigator.storage.persist().catch(() => {});
@@ -371,6 +371,7 @@ function viewHome() {
       ${pace}
     </div>
   </div>
+  ${quoteOfDay()}
   <div class="section-label"><span>Şu an okuyorum</span></div>
   ${readingHTML}
   ${recent.length ? `<div class="section-label"><span>Son kayıtlar</span><button data-act="nav" data-view="calendar">Takvim</button></div>
@@ -389,7 +390,8 @@ function readingCard(b) {
   if (s.hoursLeft) pills.push(`<span class="pill flame">~${fmtHours(s.hoursLeft)} okuma kaldı</span>`);
   if (!pills.length && b.pages) pills.push(`<span class="pill">${s.left} sayfa kaldı</span>`);
   const running = timer && timer.bookId === b.id;
-  return `<div class="card rcard">
+  ensureTint(b);
+  return `<div class="card rcard" style="${tintStyle(b)}">
     <div class="rtop" data-act="book" data-id="${b.id}" role="button">
       ${cover(b)}
       <div class="rinfo">
@@ -751,7 +753,7 @@ function openLog({ entryId, bookId, date, minutes, fromTimer } = {}) {
 function celebrate(b) {
   const y = new Date().getFullYear();
   const n = finishedInYear(y).length;
-  toast(`🎉 “${b.title}” bitti! ${y} için ${n}/${S.profile.yearGoal} kitap.`);
+  setTimeout(() => openCelebration(b), 150);
   const g = S.profile.yearGoal || 12;
   if (n === g) notifyGoal(`${y} hedefine ulaştın 🎉`, `${g} kitabı tamamladın. Harika bir yıl!`);
   else if (n === Math.ceil(g / 2)) notifyGoal('Yıllık hedefin yarısındasın 📚', `${y} için ${n}/${g} kitap. Yarısı tamam!`);
@@ -1096,11 +1098,11 @@ function openBookForm({ bookId, prefill } = {}) {
   const t = todayKey();
   const f = editing ? {
     title: editing.title, author: editing.author || '', pages: editing.pages || '', cover: editing.cover || '',
-    status: editing.status, start: editing.startedAt || t, end: editing.finishedAt || t, current: '', spread: false, country: bookCountry(editing),
+    status: editing.status, start: editing.startedAt || t, end: editing.finishedAt || t, current: '', spread: false, country: bookCountry(editing), genres: [...(editing.genres || [])],
   } : {
     title: (prefill && prefill.title) || '', author: (prefill && prefill.author) || '', pages: (prefill && prefill.pages) || '',
     cover: (prefill && prefill.cover) || '', status: 'reading', start: t, end: t, current: '', spread: true,
-    country: (prefill && prefill.author && S.authors[authorKey(prefill.author)]) || '',
+    country: (prefill && prefill.author && S.authors[authorKey(prefill.author)]) || '', genres: [],
   };
   let error = '';
   const panel = openSheet('');
@@ -1135,6 +1137,9 @@ function openBookForm({ bookId, prefill } = {}) {
         <div class="field"><label>Yazar</label><input class="input" name="author" value="${esc(f.author)}" placeholder="Yazar"></div>
         <div class="field" style="flex:.6"><label>Sayfa sayısı</label><input class="input" type="number" inputmode="numeric" min="1" name="pages" value="${f.pages}" placeholder="Örn. 264"></div>
       </div>
+      <div class="field"><span class="flabel">Türler</span>
+        <div class="chips" style="margin-top:6px">${[...new Set([...GENRES, ...f.genres])].map(g => `<button class="chip ${f.genres.includes(g) ? 'on' : ''}" data-genre="${esc(g)}">${esc(g)}</button>`).join('')}</div>
+        <input class="input" style="margin-top:8px;height:42px" name="genreNew" placeholder="Başka bir tür yaz ve Enter’a bas" autocomplete="off"></div>
       <div class="field"><label>Yazarın ülkesi <span class="faint">(özet için · boş bırakırsan bulmaya çalışırım)</span></label><input class="input" name="country" list="country-list" value="${esc(f.country)}" placeholder="Örn. Türkiye" autocomplete="off">
         <datalist id="country-list">${COUNTRY_NAMES.map(c => `<option value="${c}">`).join('')}</datalist></div>
       <span class="flabel">Durum</span>${statusSeg}
@@ -1144,13 +1149,20 @@ function openBookForm({ bookId, prefill } = {}) {
   };
   draw();
   panel.addEventListener('input', e => {
-    const n = e.target.name; if (!n || n === 'coverFile' || n === 'spread') return;
+    const n = e.target.name; if (!n || n === 'coverFile' || n === 'spread' || n === 'genreNew') return;
     f[n] = e.target.value;
     if (n === 'current') {
       const cur = num(f.current);
       const box = $('[data-spreadbox]', panel);
       if (box) { box.classList.toggle('hidden', !(cur > 0)); const b = $('[data-spreadn]', panel); if (b) b.textContent = cur; }
     }
+  });
+  panel.addEventListener('keydown', e => {
+    if (e.target.name !== 'genreNew' || e.key !== 'Enter') return;
+    e.preventDefault();
+    const v = e.target.value.trim().replace(/\s+/g, ' ');
+    if (v && !f.genres.includes(v)) f.genres.push(v.charAt(0).toLocaleUpperCase('tr') + v.slice(1));
+    draw(); const el = $('[name=genreNew]', panel); if (el) el.focus();
   });
   panel.addEventListener('change', async e => {
     if (e.target.name === 'spread') { f.spread = e.target.checked; return; }
@@ -1163,6 +1175,8 @@ function openBookForm({ bookId, prefill } = {}) {
   panel.addEventListener('click', async e => {
     const s = e.target.closest('[data-status]');
     if (s) { f.status = s.dataset.status; error = ''; draw(); return; }
+    const gb = e.target.closest('[data-genre]');
+    if (gb) { const g = gb.dataset.genre; f.genres = f.genres.includes(g) ? f.genres.filter(x => x !== g) : [...f.genres, g]; gb.classList.toggle('on'); return; }
     if (e.target.closest('[data-rmcover]')) { f.cover = ''; draw(); return; }
     if (e.target.closest('[data-back]')) { openAddBook(); return; }
     if (e.target.closest('[data-del]')) { deleteBook(editing.id); return; }
@@ -1178,6 +1192,7 @@ function openBookForm({ bookId, prefill } = {}) {
     if (f.status === 'done' && (!isKey(f.end) || f.end > t || f.end < f.start)) return fail('Bitirme tarihi, başlama tarihinden önce olamaz.');
     if (editing) {
       const b = editing;
+      if (b.cover !== f.cover) delete b.tint;
       b.title = title; b.author = f.author.trim(); b.pages = pages || 0; b.cover = f.cover;
       if (b.status !== f.status) {
         if (f.status === 'done') b.finishedAt = f.end || t;
@@ -1188,6 +1203,7 @@ function openBookForm({ bookId, prefill } = {}) {
       if (f.status !== 'want') b.startedAt = f.start;
       if (f.status === 'done') b.finishedAt = f.end;
       S.entries.forEach(e => { if (e.bookId === b.id) e.bookTitle = b.title; });
+      b.genres = f.genres;
       setCountry(b, f.country);
       syncBook(b.id);
       save(); closeSheet(); render(); toast('Kitap güncellendi');
@@ -1211,6 +1227,7 @@ function openBookForm({ bookId, prefill } = {}) {
       if (f.spread) { const n = distribute(b, 0, pages, f.start, f.end); msg = `Kitap eklendi · ${n} güne dağıtıldı`; }
       else b.basePage = pages;
     }
+    b.genres = f.genres;
     setCountry(b, f.country);
     if (!b.country && b.author) autoCountry(b);
     syncBook(b.id);
@@ -1255,15 +1272,22 @@ function openBook(id) {
       <div><b>${s.minutes ? fmtMin(s.minutes) : '–'}</b><span>toplam süre</span></div>
       <div><b>${span && b.pages ? Math.round(b.pages / span) : '–'}</b><span>günlük ort. sayfa</span></div></div>`;
   }
+  ensureTint(b);
   const panel = openSheet(`${head(statusTxt)}
-    <div class="bk-hero">${cover(b, 'lg')}
+    <div class="bk-hero" style="${b.tint ? `background:color-mix(in srgb, ${b.tint} 16%, transparent);border-radius:18px;padding:14px;margin:-4px -4px 18px` : ''}">${cover(b, 'lg')}
       <div style="flex:1;min-width:0"><h2>${esc(b.title)}</h2>
         ${b.author ? `<div class="mute">${esc(b.author)}</div>` : ''}
         <div class="mute small" style="margin-top:8px">${b.pages ? `${b.pages} sayfa` : ''}${dates.length ? ' · ' + dates.join(' · ') : ''}</div>
         ${b.status === 'reading' && b.pages ? `<div style="margin-top:12px" class="mute">Sayfa <b style="color:var(--ink)">${b.currentPage || 0}</b>/${b.pages} · %${s.pct}</div><div class="bar" style="margin-top:6px"><i style="width:${s.pct}%"></i></div>` : ''}
       </div></div>
     ${kv}
+    ${b.status === 'done' ? `<div class="card" style="margin-bottom:14px">
+      <div class="from-line" style="margin-bottom:6px"><b style="color:var(--ink)">Puanın</b>${starsInput(b)}</div>
+      <textarea class="input" data-review="${b.id}" rows="3" placeholder="Bu kitap hakkında düşüncelerin…">${esc(b.review || '')}</textarea>
+    </div>` : ''}
+    ${(b.genres || []).length ? `<div class="chips" style="margin-bottom:14px">${b.genres.map(g => `<span class="chip">${esc(g)}</span>`).join('')}</div>` : ''}
     <div class="btn-row">
+      ${b.status === 'done' ? `<button class="btn grow" data-act="bookCard" data-id="${b.id}">${icon('image', 20)}Kitap kartı</button>` : ''}
       ${b.status !== 'done' ? `<button class="btn grow" data-act="log" data-id="${b.id}">${icon('pencil', 20)}Kayıt gir</button>` : ''}
       ${b.status === 'reading' ? `<button class="btn soft" data-act="finishBook" data-id="${b.id}">${icon('check', 20)}Bitirdim</button>` : ''}
       ${b.status === 'want' ? `<button class="btn soft" data-act="startBook" data-id="${b.id}">${icon('bookOpen', 20)}Okumaya başla</button>` : ''}
@@ -1582,6 +1606,451 @@ function togetherCard(per) {
   </div>`;
 }
 
+/* ============ Türler, puan, kapak rengi ============ */
+const GENRES = ['Roman', 'Öykü', 'Şiir', 'Deneme', 'Tarih', 'Biyografi', 'Anı', 'Felsefe', 'Psikoloji', 'Bilim', 'Bilimkurgu', 'Fantastik', 'Polisiye', 'Klasik', 'Kişisel gelişim', 'Siyaset', 'Gezi', 'Çizgi roman'];
+function starsInput(b) {
+  const r = b.rating || 0;
+  return `<span class="stars" data-stars="${b.id}">${[1, 2, 3, 4, 5].map(v => `<button class="star ${v <= r ? 'on' : ''}" data-act="rate" data-id="${b.id}" data-v="${v}" aria-label="${v} yıldız">★</button>`).join('')}</span>`;
+}
+const starsText = r => r ? '★'.repeat(r) + '☆'.repeat(5 - r) : '';
+const tintStyle = b => b && b.tint ? `background:color-mix(in srgb, ${b.tint} 12%, var(--card));border-color:color-mix(in srgb, ${b.tint} 35%, var(--line))` : '';
+const imgCache = new Map();
+window.__imgDone = (id, data) => { const r = imgWaiting[id]; if (r) { delete imgWaiting[id]; r(data || null); } };
+const imgWaiting = {};
+function imageData(url) {
+  if (!url) return Promise.resolve(null);
+  if (url.startsWith('data:')) return Promise.resolve(url);
+  if (imgCache.has(url)) return imgCache.get(url);
+  const pr = new Promise(res => {
+    if (AB && AB.fetchImage) {
+      const id = uid(); imgWaiting[id] = res;
+      setTimeout(() => { if (imgWaiting[id]) { delete imgWaiting[id]; res(null); } }, 15000);
+      try { AB.fetchImage(id, url); } catch (e) { delete imgWaiting[id]; res(null); }
+    } else {
+      fetch(url).then(r => r.ok ? r.blob() : null).then(bl => {
+        if (!bl) return res(null);
+        const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = () => res(null); fr.readAsDataURL(bl);
+      }).catch(() => res(null));
+    }
+  });
+  imgCache.set(url, pr);
+  return pr;
+}
+function loadImg(src) {
+  return new Promise(res => { if (!src) return res(null); const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = src; });
+}
+const tintTried = new Set();
+async function ensureTint(b) {
+  if (!b || b.tint || !b.cover || tintTried.has(b.id)) return;
+  tintTried.add(b.id);
+  const im = await loadImg(await imageData(b.cover));
+  if (!im) return;
+  try {
+    const c = document.createElement('canvas'); c.width = 24; c.height = 36;
+    const x = c.getContext('2d'); x.drawImage(im, 0, 0, 24, 36);
+    const d = x.getImageData(0, 0, 24, 36).data;
+    let r = 0, g = 0, bl = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const R = d[i], G = d[i + 1], B = d[i + 2], mx = Math.max(R, G, B), mn = Math.min(R, G, B);
+      const sat = mx ? (mx - mn) / mx : 0, w = 0.25 + sat * 2;
+      if (mx < 25 || mn > 235) continue;
+      r += R * w; g += G * w; bl += B * w; n += w;
+    }
+    if (!n) return;
+    r /= n; g /= n; bl /= n;
+    const mx = Math.max(r, g, bl) / 255, mn = Math.min(r, g, bl) / 255, l = (mx + mn) / 2;
+    let h = 0, sat = 0;
+    if (mx !== mn) {
+      const dd = mx - mn; sat = l > .5 ? dd / (2 - mx - mn) : dd / (mx + mn);
+      const R = r / 255, G = g / 255, B = bl / 255;
+      h = mx === R ? (G - B) / dd + (G < B ? 6 : 0) : mx === G ? (B - R) / dd + 2 : (R - G) / dd + 4; h *= 60;
+    }
+    b.tint = `hsl(${Math.round(h)} ${Math.round(Math.min(65, Math.max(28, sat * 100)))}% 45%)`;
+    save();
+    if (!$('#sheet').classList.contains('open')) render();
+  } catch (e) {}
+}
+
+/* ============ Günün alıntısı ============ */
+function quoteOfDay() {
+  const qs = S.entries.filter(e => e.quote && e.quote.trim());
+  if (!qs.length) return '';
+  const t = todayKey(); let h = 0; for (const ch of t) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const e = qs[h % qs.length], b = bookOf(e);
+  return `<div class="card qod"><div class="mute small" style="letter-spacing:.12em;text-transform:uppercase;margin-bottom:8px">Günün alıntısı</div>
+    <div class="qtext">“${esc(e.quote)}”</div><div class="mute small" style="margin-top:8px">— ${esc(b.title)}${b.author ? ', ' + esc(latinize(b.author.split(',')[0])) : ''}</div></div>`;
+}
+
+/* ============ Rozetler ============ */
+const BADGES = [
+  ['first-entry', '✏️', 'İlk kayıt', 'İlk okuma kaydını girdin', x => x.entries > 0],
+  ['first-book', '📗', 'İlk kitap', 'İlk kitabını bitirdin', x => x.done >= 1],
+  ['books-5', '📚', '5 kitap', '5 kitap bitirdin', x => x.done >= 5],
+  ['books-10', '🏛️', '10 kitap', '10 kitap bitirdin', x => x.done >= 10],
+  ['books-25', '🎓', '25 kitap', '25 kitap bitirdin', x => x.done >= 25],
+  ['books-50', '👑', '50 kitap', '50 kitap bitirdin', x => x.done >= 50],
+  ['day-100', '💯', '100 sayfalık gün', 'Bir günde 100 sayfa okudun', x => x.maxDay >= 100],
+  ['streak-7', '🔥', '7 günlük seri', '7 gün üst üste okudun', x => x.longest >= 7],
+  ['streak-30', '🌋', '30 günlük seri', '30 gün üst üste okudun', x => x.longest >= 30],
+  ['streak-100', '☄️', '100 günlük seri', '100 gün üst üste okudun', x => x.longest >= 100],
+  ['pages-1000', '📄', '1.000 sayfa', 'Toplam 1.000 sayfa okudun', x => x.pages >= 1000],
+  ['pages-5000', '📜', '5.000 sayfa', 'Toplam 5.000 sayfa okudun', x => x.pages >= 5000],
+  ['pages-10000', '🗻', '10.000 sayfa', 'Toplam 10.000 sayfa okudun', x => x.pages >= 10000],
+  ['countries-5', '🌍', 'Dünya turu', '5 farklı ülkeden yazar okudun', x => x.countries >= 5],
+  ['countries-10', '🗺️', 'Pasaport dolu', '10 farklı ülkeden yazar okudun', x => x.countries >= 10],
+  ['genres-5', '🧭', 'Tür kâşifi', '5 farklı türde kitap okudun', x => x.genres >= 5],
+  ['quotes-10', '🖋️', 'Alıntı avcısı', '10 alıntı kaydettin', x => x.quotes >= 10],
+  ['thick', '🧱', 'Kalın kitap', '500 sayfadan uzun bir kitap bitirdin', x => x.thick],
+  ['fast', '⚡', 'Bir solukta', '200+ sayfalık bir kitabı 7 günde bitirdin', x => x.fast],
+  ['year-goal', '🏆', 'Yıllık hedef', 'Bu yılın kitap hedefine ulaştın', x => x.yearGoal],
+  ['reviewer', '⭐', 'Eleştirmen', '5 kitaba puan verdin', x => x.rated >= 5],
+];
+function badgeStats() {
+  const map = entriesByDate();
+  const days = Object.keys(map).filter(k => countsAsRead(map[k])).sort();
+  let longest = 0, run = 0, prev = null;
+  for (const k of days) { run = prev && diffDays(prev, k) === 1 ? run + 1 : 1; longest = Math.max(longest, run); prev = k; }
+  const done = booksArr().filter(b => b.status === 'done');
+  const y = String(new Date().getFullYear());
+  return {
+    entries: S.entries.length, done: done.length, longest, pages: sumPages(S.entries),
+    maxDay: Math.max(0, ...Object.values(map).map(sumPages)),
+    countries: new Set(booksArr().filter(b => b.status !== 'want').map(bookCountry).filter(Boolean)).size,
+    genres: new Set(booksArr().filter(b => b.status !== 'want').flatMap(b => b.genres || [])).size,
+    quotes: S.entries.filter(e => e.quote).length,
+    thick: done.some(b => (b.pages || 0) >= 500),
+    fast: done.some(b => (b.pages || 0) >= 200 && b.startedAt && b.finishedAt && diffDays(b.startedAt, b.finishedAt) < 7),
+    yearGoal: done.filter(b => (b.finishedAt || '').startsWith(y)).length >= (S.profile.yearGoal || 12),
+    rated: done.filter(b => b.rating).length,
+  };
+}
+function checkBadges() {
+  const x = badgeStats();
+  const first = !S.profile.badges;
+  const got = S.profile.badges || {};
+  const fresh = [];
+  for (const [id, e, name] of BADGES) if (!got[id] && BADGES.find(b => b[0] === id)[4](x)) { got[id] = todayKey(); fresh.push(`${e} ${name}`); }
+  if (first || fresh.length) {
+    S.profile.badges = got;
+    try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {}
+    if (!first && fresh.length) {
+      setTimeout(() => toast(`🏅 Yeni rozet: ${fresh.join(', ')}`), 900);
+      notifyGoal('Yeni rozet kazandın 🏅', fresh.join(', '));
+    }
+  }
+}
+function badgesCard() {
+  const got = S.profile.badges || {};
+  const n = BADGES.filter(b => got[b[0]]).length;
+  return `<div class="card"><div class="goal-head" style="margin-bottom:12px">${icon('target', 24, 1.6)}<h3>Rozetler</h3><span class="mute small">${n} / ${BADGES.length}</span></div>
+    <div class="badges">${BADGES.map(([id, e, name, desc]) => `<div class="badge ${got[id] ? 'on' : ''}" title="${esc(desc)}"><span class="be">${e}</span><b>${esc(name)}</b><span class="bd">${got[id] ? fmtDate(got[id], true) : esc(desc)}</span></div>`).join('')}</div></div>`;
+}
+
+/* ============ Özet ekleri: favoriler, türler ============ */
+function summaryExtras(st, per) {
+  const fav = st.books.filter(b => b.rating >= 4).sort((a, b) => b.rating - a.rating || (b.finishedAt || '').localeCompare(a.finishedAt || ''));
+  const gc = {};
+  for (const b of st.books) for (const g of (b.genres || [])) gc[g] = (gc[g] || 0) + 1;
+  const gs = Object.entries(gc).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const maxG = Math.max(1, ...gs.map(x => x[1]));
+  const noGenre = st.books.filter(b => !(b.genres || []).length);
+  let h = '';
+  if (st.books.some(b => b.status === 'done')) {
+    h += `<div class="card"><div class="goal-head" style="margin-bottom:12px"><span style="color:var(--flame);font-size:22px">★</span><h3>En sevdiğin kitaplar</h3></div>
+      ${fav.length ? `<div class="favs">${fav.slice(0, 6).map(b => `<button class="fav" data-act="book" data-id="${b.id}">${cover(b)}<span class="fs">${starsText(b.rating)}</span><span class="ft">${esc(b.title)}</span></button>`).join('')}</div>`
+        : `<div class="mute small">Bitirdiğin kitaplara puan verince en sevdiklerin burada çıkacak. Kitabın sayfasından yıldızlara dokunman yeterli.</div>`}</div>`;
+  }
+  if (st.books.length) {
+    h += `<div class="card"><div class="goal-head" style="margin-bottom:10px">${icon('book', 24, 1.6)}<h3>Türler</h3></div>
+      ${gs.map(([g, n]) => `<div class="crow"><span class="cf" style="font-size:16px">•</span><span class="cn">${esc(g)}</span><div class="bar"><i style="width:${n / maxG * 100}%;background:var(--flame)"></i></div><b>${n}</b></div>`).join('')}
+      ${noGenre.length ? `<div class="mute small" style="margin-top:10px">Türü girilmemiş: ${noGenre.map(b => `<button class="linkbtn small" data-act="setCountry" data-id="${b.id}">${esc(b.title)}</button>`).join(', ')}</div>` : ''}</div>`;
+  }
+  return h;
+}
+
+/* ============ Kutlama ============ */
+function confettiHTML() {
+  const cols = ['#f0a35b', '#4a6fc9', '#3f9b6b', '#d0607a', '#8a5cc7', '#f3d36b'];
+  let h = '';
+  for (let i = 0; i < 70; i++) {
+    const l = Math.random() * 100, d = 1.6 + Math.random() * 1.8, dl = Math.random() * .6, r = Math.random() * 360, w = 6 + Math.random() * 6;
+    h += `<i style="left:${l}%;background:${cols[i % cols.length]};width:${w}px;height:${w * 1.6}px;animation-duration:${d}s;animation-delay:${dl}s;transform:rotate(${r}deg)"></i>`;
+  }
+  return `<div class="confetti" aria-hidden="true">${h}</div>`;
+}
+function openCelebration(b) {
+  const s = bookStats(b);
+  const span = b.startedAt && b.finishedAt ? diffDays(b.startedAt, b.finishedAt) + 1 : s.days;
+  const y = new Date().getFullYear(), n = finishedInYear(y).length, g = S.profile.yearGoal || 12;
+  const panel = openSheet(`${confettiHTML()}
+    <div style="text-align:center">
+      <div style="display:inline-block;width:150px;margin:6px auto 14px">${cover(b, 'lg').replace('class="cover', 'style="width:150px;height:225px" class="cover')}</div>
+      <div class="mute small" style="letter-spacing:.14em;text-transform:uppercase">Tebrikler, bitirdin</div>
+      <h2 style="font-family:var(--serif);font-weight:600;font-size:28px;margin:6px 0 2px">${esc(b.title)}</h2>
+      ${b.author ? `<div class="mute">${esc(b.author)}</div>` : ''}
+      <div class="kv" style="margin:16px 0">
+        <div><b>${b.pages || s.pagesRead || '–'}</b><span>sayfa</span></div>
+        <div><b>${span || '–'}</b><span>günde</span></div>
+        <div><b>${n}/${g}</b><span>${y} hedefi</span></div>
+      </div>
+      <div style="margin-bottom:10px">${starsInput(b)}</div>
+      <textarea class="input" data-review="${b.id}" rows="3" placeholder="Kitap hakkında birkaç cümle… (isteğe bağlı)">${esc(b.review || '')}</textarea>
+      ${!(b.genres || []).length ? `<div class="chips" style="margin-top:12px;justify-content:center">${GENRES.slice(0, 12).map(x => `<button class="chip" data-cgenre="${esc(x)}">${esc(x)}</button>`).join('')}</div><div class="faint small" style="margin-top:6px">Türünü seç, özetinde görünsün</div>` : ''}
+    </div>
+    <div class="panel-foot"><button class="btn ghost grow" data-act="celebrateClose">Kapat</button><button class="btn grow" data-act="bookCard" data-id="${b.id}">${icon('image', 20)}Kitap kartını oluştur</button></div>`);
+  panel.addEventListener('click', e => {
+    const c = e.target.closest('[data-cgenre]');
+    if (!c) return;
+    const gname = c.dataset.cgenre; b.genres = b.genres || [];
+    if (b.genres.includes(gname)) b.genres = b.genres.filter(x => x !== gname); else b.genres.push(gname);
+    c.classList.toggle('on'); save();
+  });
+}
+
+/* ============ Paylaşılabilir kartlar (canvas) ============ */
+let currentCard = null;
+window.__shareDone = (ok, where) => toast(ok ? (where === 'gallery' ? 'Resim galeriye kaydedildi (Resimler › Okuma Günlüğüm)' : 'Resim kaydedildi') : 'Resim kaydedilemedi');
+async function fontsReady() {
+  try { await Promise.all(['600 60px Fraunces', 'italic 500 40px Fraunces', '400 60px Fraunces', '600 30px Inter', '400 30px Inter'].map(f => document.fonts.load(f))); } catch (e) {}
+}
+const SERIF_C = 'Fraunces, Georgia, serif', SANS_C = 'Inter, system-ui, sans-serif';
+function rr(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function spaced(ctx, txt, sp) { try { ctx.letterSpacing = sp + 'px'; } catch (e) {} return txt; }
+function wrap(ctx, text, maxW, maxLines) {
+  const words = String(text || '').split(/\s+/); const lines = []; let cur = '';
+  for (const w of words) { const t = cur ? cur + ' ' + w : w; if (ctx.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t; }
+  if (cur) lines.push(cur);
+  if (lines.length > maxLines) { lines.length = maxLines; let l = lines[maxLines - 1]; while (ctx.measureText(l + '…').width > maxW && l.length) l = l.slice(0, -1); lines[maxLines - 1] = l + '…'; }
+  return lines;
+}
+async function drawCover(ctx, b, x, y, w, h) {
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 10;
+  rr(ctx, x, y, w, h, 10); ctx.fillStyle = `hsl(${hue(b.title || '')} 40% 40%)`; ctx.fill();
+  ctx.restore();
+  const im = await loadImg(await imageData(b.cover));
+  ctx.save(); rr(ctx, x, y, w, h, 10); ctx.clip();
+  if (im) {
+    const s = Math.max(w / im.width, h / im.height), iw = im.width * s, ih = im.height * s;
+    ctx.drawImage(im, x + (w - iw) / 2, y + (h - ih) / 2, iw, ih);
+  } else {
+    ctx.fillStyle = '#fff'; ctx.font = `600 ${Math.round(w / 8)}px ${SERIF_C}`; spaced(ctx, '', 0); ctx.textAlign = 'left';
+    wrap(ctx, b.title, w - 24, 5).forEach((l, i) => ctx.fillText(l, x + 12, y + 20 + w / 8 + i * w / 7));
+  }
+  ctx.restore();
+}
+function drawLogoMark(ctx, cx, y, size) {
+  const s = size / 100, x0 = cx - size / 2;
+  ctx.save(); ctx.translate(x0, y); ctx.scale(s, s);
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#fff';
+  ctx.globalAlpha = .35; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(33, 16.5); ctx.lineTo(75, 16.5); ctx.lineTo(75, 74.5); ctx.stroke();
+  ctx.globalAlpha = .6; ctx.beginPath(); ctx.moveTo(30, 19.5); ctx.lineTo(72, 19.5); ctx.lineTo(72, 79.5); ctx.stroke();
+  ctx.globalAlpha = 1; ctx.lineWidth = 3.6; rr(ctx, 25, 22.5, 44, 62, 3); ctx.stroke();
+  ctx.lineCap = 'square'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(40.5, 54); ctx.lineTo(47, 49); ctx.lineTo(47, 71.5); ctx.stroke();
+  ctx.fillStyle = '#f0a35b'; ctx.beginPath(); ctx.moveTo(55, 18.5); ctx.lineTo(64, 18.5); ctx.lineTo(64, 44.5); ctx.lineTo(59.5, 40.5); ctx.lineTo(55, 44.5); ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+function cardFrame(ctx, W, H, bg) {
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  const g = ctx.createRadialGradient(W * .3, H * .1, 50, W * .5, H * .4, H);
+  g.addColorStop(0, 'rgba(255,255,255,.07)'); g.addColorStop(1, 'rgba(0,0,0,.18)');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = 'rgba(255,255,255,.14)'; ctx.lineWidth = 2; ctx.strokeRect(44, 44, W - 88, H - 88);
+}
+function cardFooter(ctx, W, H) {
+  ctx.textAlign = 'left'; ctx.fillStyle = 'rgba(255,255,255,.75)'; ctx.font = `600 30px ${SANS_C}`;
+  const t = spaced(ctx, 'OKUMA GÜNLÜĞÜM', 9); const tw = ctx.measureText(t).width;
+  const total = 70 + 18 + tw, x = (W - total) / 2;
+  drawLogoMark(ctx, x + 35, H - 150, 70);
+  ctx.fillText(t, x + 88, H - 104);
+  spaced(ctx, '', 0);
+}
+function statCols(ctx, W, y, cols) {
+  const cw = (W - 220) / cols.length;
+  cols.forEach(([v, l, accent], i) => {
+    const cx = 110 + cw * i + cw / 2;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = accent ? '#f0a35b' : '#f4f1ea'; ctx.font = `600 92px ${SERIF_C}`; spaced(ctx, '', 0);
+    ctx.fillText(v, cx, y);
+    ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.font = `600 24px ${SANS_C}`;
+    ctx.fillText(spaced(ctx, l, 6), cx, y + 56); spaced(ctx, '', 0);
+    if (i) { ctx.strokeStyle = 'rgba(255,255,255,.15)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(110 + cw * i, y - 80); ctx.lineTo(110 + cw * i, y + 40); ctx.stroke(); }
+  });
+}
+async function renderCollectionCard({ kicker, big, small, label, books, genre, stats, emptyText }) {
+  await fontsReady();
+  const W = 1080, per = books.length > 8 ? 5 : 4, cw = per === 5 ? 160 : 200, ch = cw * 1.5, gap = per === 5 ? 26 : 32;
+  const rows = Math.max(1, Math.ceil(Math.min(books.length, per * 3) / per));
+  const H = 470 + rows * (ch + 44) + (genre ? 110 : 0) + 500;
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const ctx = c.getContext('2d');
+  cardFrame(ctx, W, H, '#1f2b4a');
+  ctx.textAlign = 'left'; ctx.fillStyle = '#f0a35b'; ctx.font = `600 30px ${SANS_C}`; ctx.fillText(spaced(ctx, kicker, 10), 110, 170); spaced(ctx, '', 0);
+  ctx.fillStyle = '#f4f1ea'; ctx.font = `600 120px ${SERIF_C}`; ctx.fillText(big, 106, 300);
+  if (small) { const bw = ctx.measureText(big + ' ').width; ctx.fillStyle = 'rgba(244,241,234,.5)'; ctx.font = `400 120px ${SERIF_C}`; ctx.fillText(small, 106 + bw, 300); }
+  ctx.strokeStyle = 'rgba(240,163,91,.45)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(110, 350); ctx.lineTo(W - 110, 350); ctx.stroke();
+  ctx.font = `600 26px ${SANS_C}`; ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.textAlign = 'center';
+  const lt = spaced(ctx, label, 7); ctx.fillText(lt, W / 2, 420); const lw = ctx.measureText(lt).width; spaced(ctx, '', 0);
+  ctx.strokeStyle = 'rgba(255,255,255,.18)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(110, 411); ctx.lineTo(W / 2 - lw / 2 - 26, 411); ctx.moveTo(W / 2 + lw / 2 + 26, 411); ctx.lineTo(W - 110, 411); ctx.stroke();
+  let y = 470;
+  if (!books.length) {
+    ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.font = `italic 500 40px ${SERIF_C}`; ctx.fillText(emptyText || '', W / 2, y + ch / 2);
+  }
+  const shown = books.slice(0, per * 3);
+  for (let r = 0; r < rows; r++) {
+    const row = shown.slice(r * per, r * per + per);
+    const rw = row.length * cw + (row.length - 1) * gap; let x = (W - rw) / 2;
+    for (const b of row) { await drawCover(ctx, b, x, y, cw, ch); x += cw + gap; }
+    ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(130, y + ch + 14); ctx.lineTo(W - 130, y + ch + 14); ctx.stroke();
+    y += ch + 44;
+  }
+  if (books.length > shown.length) { ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.font = `600 26px ${SANS_C}`; ctx.textAlign = 'center'; ctx.fillText(`+${books.length - shown.length} kitap daha`, W / 2, y - 6); }
+  if (genre) {
+    ctx.font = `600 40px ${SANS_C}`; const gw = ctx.measureText(genre).width + 100, gx = (W - gw) / 2, gy = y + 20;
+    rr(ctx, gx, gy, gw, 76, 38); ctx.fillStyle = 'rgba(240,163,91,.16)'; ctx.fill(); ctx.strokeStyle = 'rgba(240,163,91,.6)'; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.fillStyle = '#f4f1ea'; ctx.textAlign = 'center'; ctx.fillText(genre, W / 2, gy + 52);
+    y += 110;
+  }
+  ctx.strokeStyle = 'rgba(240,163,91,.45)'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(110, y + 40); ctx.lineTo(W - 110, y + 40); ctx.stroke();
+  statCols(ctx, W, y + 180, stats);
+  cardFooter(ctx, W, H);
+  return c;
+}
+async function renderBookCard(b) {
+  await fontsReady();
+  const s = bookStats(b);
+  const span = b.startedAt && b.finishedAt ? diffDays(b.startedAt, b.finishedAt) + 1 : s.days;
+  const quote = (s.es.filter(e => e.quote).sort((a, c) => c.date.localeCompare(a.date))[0] || {}).quote || '';
+  const W = 1080, H = 1500;
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const ctx = c.getContext('2d');
+  await ensureTint(b);
+  const bg = b.tint ? b.tint.replace(/45%\)$/, '22%)') : '#1f2b4a';
+  cardFrame(ctx, W, H, bg);
+  ctx.textAlign = 'center'; ctx.fillStyle = '#f0a35b'; ctx.font = `600 30px ${SANS_C}`; ctx.fillText(spaced(ctx, 'OKUDUM', 12), W / 2, 150); spaced(ctx, '', 0);
+  await drawCover(ctx, b, (W - 380) / 2, 200, 380, 570);
+  let y = 860;
+  ctx.fillStyle = '#f4f1ea'; ctx.font = `600 62px ${SERIF_C}`;
+  wrap(ctx, b.title, W - 240, 2).forEach(l => { ctx.fillText(l, W / 2, y); y += 72; });
+  if (b.author) { ctx.fillStyle = 'rgba(255,255,255,.65)'; ctx.font = `400 34px ${SANS_C}`; ctx.fillText(b.author, W / 2, y); y += 56; }
+  if (b.rating) { ctx.fillStyle = '#f0a35b'; ctx.font = `400 46px ${SANS_C}`; ctx.fillText(spaced(ctx, starsText(b.rating), 8), W / 2, y + 10); spaced(ctx, '', 0); y += 70; }
+  const txt = b.review || quote;
+  if (txt) { ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.font = `italic 500 34px ${SERIF_C}`; wrap(ctx, `“${txt}”`, W - 260, 3).forEach(l => { ctx.fillText(l, W / 2, y + 20); y += 46; }); y += 20; }
+  statCols(ctx, W, Math.max(y + 130, H - 330), [[String(b.pages || s.pagesRead || '–'), 'SAYFA'], [String(span || '–'), 'GÜNDE', true], [span && b.pages ? String(Math.round(b.pages / span)) : '–', 'SF / GÜN']]);
+  cardFooter(ctx, W, H);
+  return c;
+}
+function monthData(anchor) {
+  const P_ = periodOf('month', anchor || new Date(new Date().getFullYear(), new Date().getMonth(), 1));
+  const st = periodStats(P_.startK, P_.endK);
+  const gc = {}; for (const b of st.books) for (const g of (b.genres || [])) gc[g] = (gc[g] || 0) + 1;
+  const top = Object.entries(gc).sort((a, b) => b[1] - a[1])[0];
+  return { P_, st, genre: top ? top[0] : '' };
+}
+function openCardSheet(title, makeCanvas, fileName) {
+  const panel = openSheet(`${head(title)}<div class="cardprev"><div class="search-state"><div class="spinner"></div>Kart hazırlanıyor…</div></div>
+    <div class="panel-foot"><button class="btn grow" data-act="shareCard" disabled>${icon('upload', 20)}Kaydet ve paylaş</button></div>`);
+  makeCanvas().then(cv => {
+    const url = cv.toDataURL('image/png');
+    currentCard = { url, name: fileName };
+    const box = $('.cardprev', panel); if (box) box.innerHTML = `<img src="${url}" alt="${esc(title)}">`;
+    const btn = $('[data-act=shareCard]', panel); if (btn) btn.disabled = false;
+  }).catch(() => { const box = $('.cardprev', panel); if (box) box.innerHTML = '<div class="search-state">Kart oluşturulamadı.</div>'; });
+}
+function shareCurrentCard() {
+  if (!currentCard) return;
+  if (AB && AB.shareImage) { try { AB.shareImage(currentCard.url, currentCard.name); } catch (e) { toast('Paylaşılamadı'); } return; }
+  const a = document.createElement('a'); a.href = currentCard.url; a.download = currentCard.name; document.body.appendChild(a); a.click(); a.remove();
+}
+function openBookCard(id) {
+  const b = S.books[id]; if (!b) return;
+  openCardSheet('Kitap kartı', () => renderBookCard(b), `okudum-${norm(b.title).replace(/ /g, '-').slice(0, 40)}.png`);
+}
+function openMonthCard(anchor) {
+  const d = new Date();
+  const a = anchor || new Date(d.getFullYear(), d.getMonth() - (d.getDate() <= 3 ? 1 : 0), 1);
+  const { P_, st, genre } = monthData(a);
+  const books = st.finished.length ? st.finished : st.books;
+  openCardSheet(`${P_.label} özeti`, () => renderCollectionCard({
+    kicker: 'AYLIK OKUMA ÖZETİ', big: MONTHS[a.getMonth()], small: String(a.getFullYear()),
+    label: st.finished.length ? 'BU AY BİTİRDİKLERİN' : 'BU AY OKUDUKLARIN', books, genre, emptyText: 'Bu ay henüz kayıt yok',
+    stats: [[fmt(st.pages), 'SAYFA'], [String(st.finished.length), 'BİTEN KİTAP', true], [String(Math.round(st.avg)), 'GÜNLÜK ORT.']],
+  }), `okuma-ozeti-${keyOf(a).slice(0, 7)}.png`);
+}
+function yearData(y) {
+  const P_ = periodOf('year', new Date(y, 0, 1));
+  const st = periodStats(P_.startK, P_.endK);
+  return { P_, st };
+}
+function openYearCard(y) {
+  const { st } = yearData(y);
+  const gc = {}; for (const b of st.books) for (const g of (b.genres || [])) gc[g] = (gc[g] || 0) + 1;
+  const top = Object.entries(gc).sort((a, b) => b[1] - a[1])[0];
+  openCardSheet(`${y} özeti`, () => renderCollectionCard({
+    kicker: 'YILLIK OKUMA ÖZETİ', big: String(y), small: '',
+    label: 'BU YIL BİTİRDİKLERİN', books: st.finished, genre: top ? top[0] : '', emptyText: 'Bu yıl henüz biten kitap yok',
+    stats: [[fmt(st.pages), 'SAYFA'], [String(st.finished.length), 'BİTEN KİTAP', true], [String(st.readDays), 'OKUMA GÜNÜ']],
+  }), `okuma-yili-${y}.png`);
+}
+
+/* ============ Yıl sonu hikayesi ============ */
+function openStory(y) {
+  const { P_, st } = yearData(y);
+  if (!st.es.length && !st.finished.length) { toast(`${y} için henüz kayıt yok`); return; }
+  const top = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n);
+  const byMonth = {}; for (const e of st.es) { const m = num(e.date.slice(5, 7)) - 1; byMonth[m] = (byMonth[m] || 0) + (e.pages || 0); }
+  const bestMonth = top(byMonth, 1)[0];
+  const byAuthor = {}; for (const e of st.es) { const b = bookOf(e); if (b.author) { const a = latinize(b.author.split(',')[0]).trim(); byAuthor[a] = (byAuthor[a] || 0) + (e.pages || 0); } }
+  const authors = top(byAuthor, 5);
+  const gc = {}; for (const b of st.books) for (const g of (b.genres || [])) gc[g] = (gc[g] || 0) + 1;
+  const genres = top(gc, 5);
+  const cc = {}; for (const b of st.books) { const c = bookCountry(b); if (c) cc[c] = (cc[c] || 0) + 1; }
+  const countries = top(cc, 6);
+  const fav = st.books.filter(b => b.rating).sort((a, b) => b.rating - a.rating).slice(0, 5);
+  const allQ = st.es.filter(e => e.quote);
+  const q = allQ.length ? allQ[Math.floor(Math.random() * allQ.length)] : null;
+  const name = S.profile.name || '';
+  const slides = [];
+  slides.push(['#1f2b4a', `<div class="sk">${name ? esc(name) + ', ' : ''}işte</div><div class="sbig">${y}</div><div class="sk">okuma yılın</div><div class="ssub">${st.finished.length} kitap · ${fmt(st.pages)} sayfa</div>`]);
+  slides.push(['#4a6fc9', `<div class="sk">Bu yıl tam</div><div class="sbig">${fmt(st.pages)}</div><div class="sk">sayfa okudun</div><div class="ssub">${st.readDays} gün okudun · okuduğun günlerde ortalama ${st.readDays ? Math.round(st.pages / st.readDays) : 0} sayfa${st.minutes ? ` · toplam ${fmt(Math.round(st.minutes / 6) / 10)} saat` : ''}</div>`]);
+  if (st.finished.length) slides.push(['#2a3a63', `<div class="sk">Bitirdiğin kitaplar</div><div class="sbig">${st.finished.length}</div><div class="scov">${st.finished.slice(0, 12).map(b => cover(b)).join('')}</div>`]);
+  if (bestMonth) slides.push(['#c9862f', `<div class="sk">En çok okuduğun ay</div><div class="sbig" style="font-size:min(17vw,120px)">${MONTHS[bestMonth[0]]}</div><div class="ssub">${fmt(bestMonth[1])} sayfa${st.streak ? ` · en uzun serin ${st.streak} gün 🔥` : ''}</div>`]);
+  if (authors.length) slides.push(['#1f2b4a', `<div class="sk">En çok okuduğun yazarlar</div><ol class="srank">${authors.map(([a, p]) => `<li><b>${esc(a)}</b><span>${fmt(p)} sf</span></li>`).join('')}</ol>`]);
+  if (fav.length) slides.push(['#6b4fa3', `<div class="sk">En sevdiğin kitaplar</div><div class="sfav">${fav.map(b => `<div>${cover(b)}<span>${starsText(b.rating)}</span></div>`).join('')}</div>`]);
+  if (genres.length) slides.push(['#3f7d63', `<div class="sk">En çok okuduğun türler</div><ol class="srank">${genres.map(([g, n]) => `<li><b>${esc(g)}</b><span>${n} kitap</span></li>`).join('')}</ol>`]);
+  if (countries.length) slides.push(['#2f6f8f', `<div class="sk">Kitaplarınla gezdiğin ülkeler</div><div class="sflags">${countries.map(([c, n]) => `<div><span>${flag(c)}</span><b>${esc(c)}</b><i>${n}</i></div>`).join('')}</div>`]);
+  if (q) slides.push(['#2b2f3a', `<div class="sk">Yılın altını çizdiğin cümlesi</div><div class="squote">“${esc(q.quote)}”</div><div class="ssub">— ${esc(bookOf(q).title)}</div>`]);
+  slides.push(['#1f2b4a', `<div class="sk">${y} özetin</div><div class="scard"><div class="search-state" style="color:#fff"><div class="spinner"></div></div></div><button class="btn" data-act="shareCard" style="margin-top:16px">${icon('upload', 20)}Kaydet ve paylaş</button>`]);
+
+  let i = 0;
+  const root = document.createElement('div'); root.id = 'story';
+  document.body.appendChild(root); document.body.classList.add('noscroll');
+  const close = () => { root.remove(); document.body.classList.remove('noscroll'); window.__storyBack = null; };
+  window.__storyBack = close;
+  const draw = () => {
+    const [bg, html] = slides[i];
+    root.style.background = bg;
+    root.innerHTML = `<div class="sbars">${slides.map((_, k) => `<i class="${k < i ? 'done' : k === i ? 'cur' : ''}"></i>`).join('')}</div>
+      <button class="sclose" aria-label="Kapat">${icon('x', 24)}</button>
+      <div class="sbody">${html}</div>
+      <button class="snav prev" aria-label="Önceki"></button><button class="snav next" aria-label="Sonraki"></button>`;
+    if (i === slides.length - 1) {
+      const gc2 = {}; for (const b of st.books) for (const g of (b.genres || [])) gc2[g] = (gc2[g] || 0) + 1;
+      const tg = Object.entries(gc2).sort((a, b) => b[1] - a[1])[0];
+      renderCollectionCard({ kicker: 'YILLIK OKUMA ÖZETİ', big: String(y), small: '', label: 'BU YIL BİTİRDİKLERİN', books: st.finished, genre: tg ? tg[0] : '', emptyText: '',
+        stats: [[fmt(st.pages), 'SAYFA'], [String(st.finished.length), 'BİTEN KİTAP', true], [String(st.readDays), 'OKUMA GÜNÜ']] }).then(cv => {
+        const url = cv.toDataURL('image/png'); currentCard = { url, name: `okuma-yili-${y}.png` };
+        const box = $('.scard', root); if (box) box.innerHTML = `<img src="${url}" alt="${y} özeti">`;
+      });
+    }
+  };
+  root.addEventListener('click', e => {
+    if (e.target.closest('.sclose')) return close();
+    if (e.target.closest('[data-act]')) return;
+    if (e.target.closest('.snav.prev')) { if (i > 0) { i--; draw(); } return; }
+    if (e.target.closest('.snav.next')) { if (i < slides.length - 1) { i++; draw(); } else close(); }
+  });
+  draw();
+}
+
 /* ============ Yazar ülkeleri ============ */
 const COUNTRIES = {
   'Türkiye': 'TR', 'ABD': 'US', 'İngiltere': 'GB', 'Fransa': 'FR', 'Almanya': 'DE', 'Rusya': 'RU', 'İtalya': 'IT', 'İspanya': 'ES',
@@ -1766,6 +2235,7 @@ function viewSummary() {
     <h2>${P_.label}</h2>
     <button data-act="sumNext" aria-label="Sonraki" ${future ? 'disabled style="opacity:.3"' : ''}>${icon('right', 26)}</button>
   </div>
+  ${ui.sumType === 'month' || ui.sumType === 'year' ? `<div class="btn-row" style="margin-bottom:14px">${ui.sumType === 'month' ? `<button class="btn grow" data-act="monthCard">${icon('image', 20)}Ay kartını göster</button>` : `<button class="btn grow" data-act="yearStory">${icon('play', 20)}${P_.label} hikayeni izle</button><button class="btn ghost" data-act="yearCard">${icon('image', 20)}Yıl kartı</button>`}</div>` : ''}
   ${multi() ? togetherCard(P_) : ''}
   ${empty ? `<div class="card empty-big">Bu dönemde kayıt yok.</div>` : `
   <div class="stack">
@@ -1783,9 +2253,11 @@ function viewSummary() {
     ${st.finished.length ? `<div class="card"><div class="goal-head" style="margin-bottom:12px">${icon('check', 24)}<h3>Bitirdiğin kitaplar</h3></div>
       <div class="finished-row">${st.finished.map(b => `<button data-act="book" data-id="${b.id}" title="${esc(b.title)}">${cover(b)}</button>`).join('')}</div></div>` : ''}
     ${highlights.length ? `<div class="grid2">${highlights.map(([e, l, v]) => `<div class="card hl"><span class="he">${e}</span><div><div class="mute small">${l}</div><b>${esc(v)}</b></div></div>`).join('')}</div>` : ''}
+    ${summaryExtras(st, P_)}
     ${countries}
     ${st.quotes.length ? `<div class="card"><div class="goal-head" style="margin-bottom:6px">${icon('note', 22)}<h3>Altını çizdiklerin</h3></div>${st.quotes.map(e => `<div class="quote" style="margin-top:12px">“${esc(e.quote)}”</div><div class="mute small" style="margin:4px 0 0 15px">— ${esc(bookOf(e).title)}</div>`).join('')}</div>` : ''}
   </div>`}
+  <div style="margin-top:14px">${badgesCard()}</div>
   `;
 }
 
@@ -1880,6 +2352,8 @@ window.onAndroidOpen = (target, pid) => {
   else ui.view = 'home';
   render(); window.scrollTo(0, 0);
   if (target === 'log' && booksArr().some(b => b.status === 'reading')) setTimeout(() => openLog({}), 150);
+  if (target === 'summary-month') setTimeout(() => openMonthCard(), 200);
+  if (target === 'summary-year') setTimeout(() => openStory(new Date().getFullYear() - 1), 200);
 };
 
 /* ============ Olaylar ============ */
@@ -1906,6 +2380,13 @@ const actions = {
   setPref: el => { S.profile[el.dataset.k] = el.dataset.v; save(); render(); },
   exportData: () => exportData(),
   exportAll: () => exportData(true),
+  rate: el => { const b = S.books[el.dataset.id]; if (!b) return; const v = num(el.dataset.v); b.rating = b.rating === v ? 0 : v; save(); $$('[data-stars="' + b.id + '"]').forEach(w => { w.outerHTML = starsInput(b); }); },
+  bookCard: el => openBookCard(el.dataset.id),
+  monthCard: () => openMonthCard(ui.sumAnchor),
+  yearCard: () => openYearCard(ui.sumAnchor.getFullYear()),
+  yearStory: () => openStory(ui.sumAnchor.getFullYear()),
+  shareCard: () => shareCurrentCard(),
+  celebrateClose: () => closeSheet(),
   pickProfile: () => openProfilePicker(true),
   addProfile: () => openNewProfile(),
   copyBook: el => copyBookTo(el.dataset.pid, el.dataset.id),
@@ -1933,6 +2414,10 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   const el = e.target;
   if (el.dataset.actChange === 'importData' && el.files && el.files[0]) { importData(el.files[0]); el.value = ''; return; }
+  if (el.dataset.review) {
+    const b = S.books[el.dataset.review]; if (b) { b.review = el.value.trim(); save(); toast('Düşüncelerin kaydedildi'); }
+    return;
+  }
   if (el.dataset.notif) {
     const k = el.dataset.notif, n = S.profile.notif;
     if (el.type === 'checkbox') {
@@ -1963,6 +2448,7 @@ if (multi()) openProfilePicker(false);
 else if (!S.profile.onboarded) onboarding();
 setTimeout(pushReminders, 800);
 function handleBack() {
+  if (window.__storyBack) { window.__storyBack(); return true; }
   if ($('#confirm').classList.contains('open')) { const bd = $('#confirm .backdrop'); if (bd) bd.click(); return true; }
   if ($('#sheet').classList.contains('open')) { if (S.profile.onboarded) closeSheet(); return true; }
   if (ui.view !== 'home') { ui.view = 'home'; render(); window.scrollTo(0, 0); return true; }
