@@ -503,7 +503,7 @@ function viewBooks() {
   const emptyTxt = { reading: 'Şu an okuduğun kitap yok.', want: 'Okuma listen boş.', done: 'Henüz bitirdiğin kitap eklenmedi.' }[ui.booksTab];
   const planHTML = ui.booksTab === 'want' && list.length ? planCard() : '';
   return `
-  <div class="page-title"><h1>Kitaplarım</h1><button class="btn sm" data-act="addBook">${icon('plus', 18)}Kitap ekle</button></div>
+  <div class="page-title"><h1>Kitaplarım</h1><button class="btn sm ghost" data-act="bulkAdd">${icon('note', 18)}Liste yapıştır</button><button class="btn sm" data-act="addBook">${icon('plus', 18)}Kitap ekle</button></div>
   <div class="tabs">${Object.keys(labels).map(k => `<button data-act="booksTab" data-tab="${k}" class="${ui.booksTab === k ? 'on' : ''}">${labels[k]}<span class="cnt">${groups[k].length}</span></button>`).join('')}</div>
   ${planHTML}
   ${list.length ? `<div class="book-grid">${tiles}</div>` : `<div class="card empty-big">${emptyTxt}<br><button class="btn" data-act="addBook">${icon('plus', 20)}Kitap ekle</button></div>`}
@@ -1006,7 +1006,7 @@ function openAddBook() {
   panel.innerHTML = `${head('Kitap ekle')}
     <div class="search-box">${icon('search')}<input class="input" name="q" type="search" placeholder="Kitap adı ya da yazar…" autocomplete="off" enterkeyhint="search"></div>
     <div class="results"></div>
-    <div class="panel-foot"><button class="btn ghost grow" data-manual>${icon('pencil', 20)}Elle ekle</button></div>`;
+    <div class="panel-foot"><button class="btn ghost grow" data-act="bulkAdd">${icon('note', 20)}Liste yapıştır</button><button class="btn ghost grow" data-manual>${icon('pencil', 20)}Elle ekle</button></div>`;
   const box = $('.results', panel);
   const input = $('[name=q]', panel);
   const merge = () => {
@@ -2051,6 +2051,141 @@ function openStory(y) {
   draw();
 }
 
+/* ============ Toplu ekleme (bitirilmiş kitap listesi) ============ */
+function parseBookList(text) {
+  const out = [];
+  for (let line of String(text || '').split(/\r?\n/)) {
+    line = line.replace(/^\s*(\d+[.)-]|[-•*])\s*/, '').trim();
+    if (!line || /^(📚|bitirdi|okudu|\d{4}\s*kitap)/i.test(line) || line.length < 3) continue;
+    const m = line.split(/\s+[—–-]\s+/);
+    let author = '', title = line;
+    if (m.length >= 2) { author = m[0].trim(); title = m.slice(1).join(' - ').trim(); }
+    out.push({ author, title });
+  }
+  return out;
+}
+async function lookupBook(title, author) {
+  const qt = norm(title).split(' ').filter(Boolean);
+  // 1) Kitapyurdu (Android uygulamasında)
+  if (canStores()) {
+    const st = STORES[0];
+    const page = await nativeGet(st.search(`${title} ${author}`.trim()));
+    let links = page ? productLinks(st, page, qt) : [];
+    if (!links.length && author) { const p2 = await nativeGet(st.search(title)); links = p2 ? productLinks(st, p2, qt) : []; }
+    const items = (await Promise.all(links.slice(0, 4).map(l => nativeGet(l)))).map(p => p && parseProduct(st, p)).filter(Boolean)
+      .filter(r => tokensMatch(qt, r.title));
+    const au = author ? authorKey(author) : '';
+    items.sort((a, b) => ((a.used ? 1 : 0) - (b.used ? 1 : 0)) || ((au && authorKey(b.author) === au ? 1 : 0) - (au && authorKey(a.author) === au ? 1 : 0)) || ((b.pages ? 1 : 0) - (a.pages ? 1 : 0)));
+    if (items[0]) return items[0];
+  }
+  // 2) Google Books
+  const g = await googleSearch(`intitle:${title}${author ? ' inauthor:' + author : ''}`, false).catch(() => null);
+  const hit = (g || []).filter(r => !nonLatin(r.title) && tokensMatch(qt, r.title)).sort((a, b) => ((b.cover ? 1 : 0) - (a.cover ? 1 : 0)) || ((b.pages ? 1 : 0) - (a.pages ? 1 : 0)))[0];
+  return hit ? { ...hit, author: latinize(hit.author) } : null;
+}
+function openBulkAdd() {
+  const t = todayKey(), y = t.slice(0, 4);
+  const readingStarts = booksArr().filter(b => b.status === 'reading' && b.startedAt).map(b => b.startedAt).sort();
+  let endDef = readingStarts.length && readingStarts[0] > `${y}-01-31` ? addDays(readingStarts[0], -1) : t;
+  let st = { step: 'paste', text: '', start: `${y}-01-01`, end: endDef, rows: [] };
+  const panel = openSheet('');
+  const draw = () => {
+    if (st.step === 'paste') {
+      panel.innerHTML = `${head('Liste yapıştır')}
+        <p class="mute" style="margin-top:-6px">Bitirdiğin kitapları her satıra bir tane gelecek şekilde yapıştır: <b>Yazar — Kitap adı</b>. Kapak ve sayfa sayısını ben bulurum, listedeki sırayla tarih aralığına dağıtırım.</p>
+        <textarea class="input" name="list" rows="10" placeholder="1. Mario Vargas Llosa — Elebaşılar\n2. José Saramago — Körlük">${esc(st.text)}</textarea>
+        <div class="row" style="margin-top:14px">
+          <div class="field"><label>İlk kitaba başlama</label><input class="input" type="date" name="start" value="${st.start}" max="${t}"></div>
+          <div class="field"><label>Son kitabı bitirme</label><input class="input" type="date" name="end" value="${st.end}" max="${t}"></div>
+        </div>
+        <div class="mute small">Sayfa sayısına göre her kitaba bu aralıktan pay düşer; kalın kitaplar daha uzun sürer. Sonra tek tek düzenleyebilirsin.</div>
+        <div class="err hidden"></div>
+        <div class="panel-foot"><button class="btn grow" data-go>${icon('search', 20)}Kitapları bul</button></div>`;
+    } else {
+      const found = st.rows.filter(r => r.state === 'ok').length, busy = st.rows.some(r => r.state === 'wait');
+      plan();
+      panel.innerHTML = `${head('Kontrol et')}
+        <p class="mute" style="margin-top:-6px">${busy ? `Kitaplar aranıyor… (${st.rows.filter(r => r.state !== 'wait').length}/${st.rows.length})` : `${found}/${st.rows.length} kitap bulundu. Sayfa sayısı yanlışsa düzelt; tarihler ona göre yeniden dağıtılır.`}</p>
+        <div class="card" style="padding:6px 14px">${st.rows.map((r, i) => `<div class="entry">
+          ${cover({ title: r.title, cover: r.cover })}
+          <div class="body"><div class="t">${esc(r.title)}${r.exists ? '<span class="tag">zaten ekli</span>' : ''}</div>
+            <div class="m">${esc([r.author, r.publisher].filter(Boolean).join(' · '))}</div>
+            <div class="m">${r.state === 'wait' ? 'aranıyor…' : `${rangeTxt(r.s, r.e)} · ${r.days} gün`}${r.state === 'miss' ? ' · <span style="color:var(--warn)">bulunamadı, 250 sf varsaydım</span>' : ''}</div></div>
+          <input class="input" style="width:84px;height:40px;text-align:center" type="number" min="1" data-pg="${i}" value="${r.pages || ''}" placeholder="sf" ${r.exists ? 'disabled' : ''}>
+        </div>`).join('')}</div>
+        <div class="panel-foot"><button class="btn ghost" data-back>Geri</button><button class="btn grow" data-save ${busy ? 'disabled' : ''}>${icon('check', 20)}${st.rows.filter(r => !r.exists).length} kitabı ekle</button></div>`;
+    }
+  };
+  const plan = () => {
+    const total = st.rows.reduce((a, r) => a + (r.pages || 250), 0);
+    const D = Math.max(st.rows.length, diffDays(st.start, st.end) + 1);
+    let cur = st.start;
+    st.rows.forEach((r, i) => {
+      const left = st.rows.length - i;
+      const remain = diffDays(cur, st.end) + 1;
+      let d = Math.max(1, Math.round((r.pages || 250) / total * D));
+      d = Math.min(d, Math.max(1, remain - (left - 1)));
+      if (i === st.rows.length - 1) d = Math.max(1, remain);
+      r.s = cur; r.e = addDays(cur, d - 1); r.days = d;
+      cur = addDays(r.e, 1);
+    });
+  };
+  draw();
+  panel.addEventListener('input', e => {
+    const n = e.target.name;
+    if (n === 'list' || n === 'start' || n === 'end') st[n === 'list' ? 'text' : n] = e.target.value;
+  });
+  panel.addEventListener('change', e => {
+    if (e.target.dataset.pg != null) { const r = st.rows[num(e.target.dataset.pg)]; r.pages = num(e.target.value) || 0; draw(); }
+  });
+  panel.addEventListener('click', async e => {
+    if (e.target.closest('[data-back]')) { st.step = 'paste'; draw(); return; }
+    if (e.target.closest('[data-go]')) {
+      const list = parseBookList(st.text), er = $('.err', panel);
+      if (!list.length) { er.textContent = 'Listede kitap bulamadım. Her satıra “Yazar — Kitap” yaz.'; er.classList.remove('hidden'); return; }
+      if (!isKey(st.start) || !isKey(st.end) || st.end < st.start) { er.textContent = 'Tarih aralığını kontrol et.'; er.classList.remove('hidden'); return; }
+      const existing = booksArr();
+      st.rows = list.map(x => {
+        const ex = existing.find(b => norm(b.title).startsWith(norm(x.title).split(' ').slice(0, 3).join(' ')) || norm(x.title).startsWith(norm(b.title)));
+        return ex ? { ...x, title: ex.title, author: ex.author || x.author, cover: ex.cover, pages: ex.pages, publisher: '', state: 'ok', exists: ex.id }
+          : { ...x, state: 'wait', pages: 0, cover: '', publisher: '' };
+      });
+      st.step = 'check'; draw();
+      const queue = st.rows.filter(r => r.state === 'wait');
+      const worker = async () => {
+        while (queue.length) {
+          const r = queue.shift();
+          try {
+            const hit = await lookupBook(r.title, r.author);
+            if (hit) { r.cover = hit.cover || ''; r.pages = hit.pages || 0; r.publisher = hit.publisher || ''; if (!r.author) r.author = hit.author || ''; r.state = hit.pages ? 'ok' : 'miss'; }
+            else r.state = 'miss';
+          } catch (err) { r.state = 'miss'; }
+          if (st.step === 'check' && $('#sheet').contains(panel)) draw();
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      return;
+    }
+    if (e.target.closest('[data-save]')) {
+      plan();
+      let n = 0;
+      for (const r of st.rows) {
+        if (r.exists) continue;
+        const pages = r.pages || 250;
+        const b = { id: uid(), title: r.title, author: r.author || '', pages, cover: r.cover || '', status: 'done', addedAt: Date.now() + n, startedAt: r.s, finishedAt: r.e, basePage: 0, currentPage: 0, genres: [] };
+        if (S.authors[authorKey(b.author)]) b.country = S.authors[authorKey(b.author)];
+        S.books[b.id] = b;
+        distribute(b, 0, pages, r.s, r.e);
+        syncBook(b.id);
+        n++;
+      }
+      save(); closeSheet(); ui.view = 'books'; ui.booksTab = 'done'; render();
+      toast(`${n} kitap eklendi ve ${st.start.slice(0, 4)} yılına dağıtıldı 📚`);
+      booksArr().filter(b => b.author && !bookCountry(b)).forEach((b, i) => setTimeout(() => autoCountry(b), i * 600));
+    }
+  });
+}
+
 /* ============ Yazar ülkeleri ============ */
 const COUNTRIES = {
   'Türkiye': 'TR', 'ABD': 'US', 'İngiltere': 'GB', 'Fransa': 'FR', 'Almanya': 'DE', 'Rusya': 'RU', 'İtalya': 'IT', 'İspanya': 'ES',
@@ -2380,6 +2515,7 @@ const actions = {
   setPref: el => { S.profile[el.dataset.k] = el.dataset.v; save(); render(); },
   exportData: () => exportData(),
   exportAll: () => exportData(true),
+  bulkAdd: () => openBulkAdd(),
   rate: el => { const b = S.books[el.dataset.id]; if (!b) return; const v = num(el.dataset.v); b.rating = b.rating === v ? 0 : v; save(); $$('[data-stars="' + b.id + '"]').forEach(w => { w.outerHTML = starsInput(b); }); },
   bookCard: el => openBookCard(el.dataset.id),
   monthCard: () => openMonthCard(ui.sumAnchor),
