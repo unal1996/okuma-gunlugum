@@ -108,6 +108,8 @@ const plugins = {};
 const AB = window.OkumaAndroid || null; // Android Studio sürümündeki köprü
 const plug = n => plugins[n] || (plugins[n] = Cap && Cap.registerPlugin ? Cap.registerPlugin(n) : (Cap && Cap.Plugins && Cap.Plugins[n]));
 
+const logoSVG = (size = 48) => `<svg class="i" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="22" fill="#4a6fc9"/><g transform="translate(0 2.5)"><g stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity=".35"><path d="M33 14h42v58"/></g><g stroke="#ffffff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity=".6"><path d="M30 17h42v60"/></g><rect x="25" y="20" width="44" height="62" rx="3" stroke="#ffffff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M25 32h44" stroke="#ffffff" stroke-width="2.4" opacity=".7"/><path d="M40.5 51.5 47 46.5V69" stroke="#ffffff" stroke-width="4.6" stroke-linecap="square" stroke-linejoin="miter" fill="none"/><path d="M55 16h9v26l-4.5-4-4.5 4z" fill="#f0a35b"/></g></svg>`;
+
 /* ============ Veri ============ */
 function defaults() {
   return { v: 1, profile: { name: '', dailyGoal: 40, yearGoal: 12, theme: 'system', onboarded: false, lastBackup: null, notifAsked: false,
@@ -544,7 +546,7 @@ function viewSettings() {
       <div class="set-row"><div><b>Yedekten geri yükle</b><div class="mute small">Mevcut verilerin yerine yedekteki gelir.</div></div><label class="btn sm ghost filebtn">${icon('upload', 18)}Dosya seç<input type="file" accept="application/json,.json" data-act-change="importData"></label></div>
       <div class="set-row"><div><b>Tüm verileri sil</b><div class="mute small">${booksArr().length} kitap, ${total} kayıt.</div></div><button class="btn sm danger" data-act="wipe">Sil</button></div>
     </div>
-    <p class="mute small" style="text-align:center">Okuma Günlüğüm<span data-ver></span> · Veriler yalnızca bu cihazda saklanır.<br>Kitap arama: Google Books, Open Library ve Türk kitapçıları. Yazar ülkeleri: Wikidata.</p>
+    <div style="text-align:center;margin-top:8px">${logoSVG(40)}</div><p class="mute small" style="text-align:center">Okuma Günlüğüm<span data-ver></span> · Veriler yalnızca bu cihazda saklanır.<br>Kitap arama: Google Books, Open Library ve Türk kitapçıları. Yazar ülkeleri: Wikidata.</p>
   </div>`;
 }
 
@@ -1404,7 +1406,7 @@ async function wipe() {
 
 /* ---------- İlk açılış ---------- */
 function onboarding() {
-  const panel = openSheet(`<div class="panel-head"><h2>Okuma Günlüğüm’e hoş geldin 📚</h2></div>
+  const panel = openSheet(`<div class="panel-head">${logoSVG(52)}<h2>Okuma Günlüğüm’e hoş geldin</h2></div>
     <p class="mute" style="margin-top:-6px">Okuduğun sayfaları gir, gerisini uygulama hesaplasın. Önce birkaç küçük ayar:</p>
     <div class="field"><label>Adın</label><input class="input" name="name" placeholder="Adın" value="${esc(S.profile.name)}"></div>
     <div class="row">
@@ -1472,7 +1474,7 @@ function askPin(x, ok) {
   root.onclick = e => { const b = e.target.closest('[data-c]'); if (!b) return; if (b.dataset.c === '1') tryIt(); else close(); };
 }
 function openProfilePicker(closable) {
-  const panel = openSheet(`<div class="panel-head"><h2>Kim okuyor?</h2>${closable ? `<button class="xbtn" data-act="closeSheet" aria-label="Kapat">${icon('x', 20)}</button>` : ''}</div>
+  const panel = openSheet(`<div class="panel-head">${logoSVG(44)}<h2>Kim okuyor?</h2>${closable ? `<button class="xbtn" data-act="closeSheet" aria-label="Kapat">${icon('x', 20)}</button>` : ''}</div>
     <div class="ptiles">${PR.list.map(x => `<button class="ptile ${x.id === PR.active ? 'on' : ''}" data-act="switchTo" data-pid="${x.id}">
       <span class="avatar xl" style="--c:${x.color}">${initial(x)}</span><span class="pn">${esc(x.name || 'İsimsiz')}${x.pin ? ' 🔒' : ''}</span></button>`).join('')}
       <button class="ptile" data-act="addProfile"><span class="avatar xl add">${icon('plus', 34)}</span><span class="pn mute">Profil ekle</span></button></div>`);

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bildirim çubuğundaki küçük ikon (Okuma Günlüğüm logosu, tek renk) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <group android:translateY="2.5">
+        <path android:pathData="M33,14H75V72" android:strokeColor="#FFFFFFFF" android:strokeAlpha="0.45" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M30,17H72V77" android:strokeColor="#FFFFFFFF" android:strokeAlpha="0.7" android:strokeWidth="4" android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M28,20H66A3,3 0,0 1,69 23V79A3,3 0,0 1,66 82H28A3,3 0,0 1,25 79V23A3,3 0,0 1,28 20Z" android:strokeColor="#FFFFFFFF" android:strokeWidth="5" android:strokeLineJoin="round" />
+        <path android:pathData="M40.5,51.5L47,46.5V69" android:strokeColor="#FFFFFFFF" android:strokeWidth="6" />
+        <path android:pathData="M55,16H64V42L59.5,38L55,42Z" android:fillColor="#FFFFFFFF" />
+    </group>
+</vector>
